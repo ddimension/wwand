@@ -769,6 +769,15 @@ export function install(self, o)
 				// card present but unusable — name the modem's own reason
 				// rather than reading EFs off a card that answers nothing.
 				if (err.reason == 'card_error') {
+					// With a reader card active the local slots report
+					// card_error — their view of a card that is not there
+					// (HW-observed RG502Q-EA, 2026-11-14): the reader session
+					// IS the card, so adopt its identity and continue.
+					if (self.reader_card) {
+						log('notice', 'sim: UIM reports card_error but a reader card is active — adopting reader identity');
+						return step_identity();
+					}
+
 					log('err', sprintf('SIM card not responding: %s%s',
 						err.card_error ?? 'unknown',
 						err.card_error_code == 3
