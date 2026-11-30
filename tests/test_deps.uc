@@ -532,6 +532,24 @@ function mkdeps(u, extra) {
 	fake_now = 1789978872 + 600;
 	eq(d.set_clock(1789978872, 0, 'NITZ', { tolerance: 120 }), true,
 		'nitz clock: a clock AHEAD by more than the tolerance is stepped back');
+
+	// A SOURCE'S OWN UNSET CLOCK is no time at all: the FM350-GL sends
+	// 2010-01-01 00:00:36 as NITZ before the network's, which is "far off" by
+	// the tolerance rule — it must not be stepped to, NITZ or GNSS alike
+	fake_now = 1789978872;
+	ran = [];
+	eq(d.set_clock(1262304036, 0, 'NITZ', { tolerance: 120 }), false,
+		'nitz clock: a time older than the code (2010) is refused');
+	fake_now = 100;
+	eq(d.set_clock(1262304036, null, 'GNSS'), false,
+		'gps clock: ...also on a plainly unset clock');
+	eq(ran, [], 'nitz clock: ...and nothing runs');
+
+	// the floor's edge, so a typo in the constant or `<=` for `<` shows
+	eq(d.set_clock(1767225599, null, 'GNSS'), false,
+		'clock floor: the last second of 2025 is refused');
+	eq(d.set_clock(1767225600, null, 'GNSS'), true,
+		'clock floor: 2026-01-01 00:00:00 UTC itself is applied');
 })();
 
 

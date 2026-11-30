@@ -134,8 +134,17 @@ export function create(o)
 	// the fact, 2026-10-01). The tolerance is what keeps NITZ from fighting
 	// sysntpd: within it NTP's finer time stands, beyond it the clock is not
 	// merely drifting but wrong.
+	//
+	// CLOCK_FLOOR: no real network or GNSS time is older than this code, so an
+	// epoch before it is treated as the source's stale fallback date, never as
+	// a correction. Without it the tolerance rule takes such a time for a clock
+	// "far off" and steps to it: a Fibocom FM350-GL (81600.0000.00.29.23.06_GC) answers MBIM NITZ
+	// with 2010-01-01 00:00:36 right after the radio comes on, a valid date
+	// that nitz_epoch passes, and the router ran in 2010 until the network's
+	// real time arrived seconds later (HW-observed, J3455 box, 2026-11-30).
+	const CLOCK_FLOOR = 1767225600;   // 2026-01-01 00:00 UTC
 	let set_clock = (epoch, tz_min, source, opts) => {
-		if (!epoch)
+		if (!epoch || epoch < CLOCK_FLOOR)
 			return false;
 
 		let now = now_s();

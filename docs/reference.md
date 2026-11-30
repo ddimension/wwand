@@ -538,7 +538,8 @@ config wwand_modem 'm0'
 	                                 #    unset leaves the modem's setting alone — see below
 	option gnss_set_time '0'         # 1: step the system clock from the receiver's own
 	                                 #    time — but only when the clock is plainly unset
-	                                 #    (pre-2021), so it never fights sysntpd. Off by
+	                                 #    (pre-2021), and never to a receiver time before
+	                                 #    2026-01-01, so it never fights sysntpd. Off by
 	                                 #    default — the router has NTP; for RTC-less installs
 	option cell_broadcast ''         # Cell Broadcast: '1' on, '0' off, unset = the modem's
 	                                 #    own setting is left alone. See "Cell Broadcast"
@@ -547,7 +548,8 @@ config wwand_modem 'm0'
 	                                 #    (CMAS / EU-Alert with their language variants)
 	option nitz_time '1'             # the network's time (NITZ) steps the system clock
 	                                 #    when it is more than 120 s off; smaller
-	                                 #    differences stay NTP's. ON by default: an
+	                                 #    differences stay NTP's; a network time before
+	                                 #    2026-01-01 is refused. ON by default: an
 	                                 #    RTC-less box boots with its image's build date,
 	                                 #    which the gnss rule above takes for a set clock.
 	                                 #    The time zone is not touched. '0' = record only
@@ -1014,7 +1016,10 @@ both readers a torn stream rather than two of them. `option gnss_set_time`
 hands the receiver's own time to the same `set_clock` NITZ uses; for the
 receiver it steps the clock only when it is plainly unset (pre-2021) and so
 never fights sysntpd. NITZ (`option nitz_time`, default on) uses a tolerance
-instead: more than 120 s off and the clock is stepped, either direction. The LuCI status page shows the same as a GNSS panel, with a map link
+instead: more than 120 s off and the clock is stepped, either direction. Neither
+source's time is applied when it lies before 2026-01-01: it is treated as the
+modem's or receiver's stale fallback date (the FM350-GL sends 2010 as NITZ
+before the network's), never as a correction. The LuCI status page shows the same as a GNSS panel, with a map link
 rather than an embedded tile layer: a tile would have the router's own web
 interface fetch from a third party, and send it this router's position to do
 so, the moment anyone opened the page.
