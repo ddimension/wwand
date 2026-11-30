@@ -553,4 +553,15 @@ eq(fmt.sms_delete_args('m0', [ 'SM', '0', '1,2' ])?.indices, [ 0, 1, 2 ],
 eq(fmt.sms_delete_args('m0', [ 'ME' ]), null, 'sms_delete_args: no index');
 eq(fmt.sms_delete_args('m0', [ '4,x' ]), null, 'sms_delete_args: junk refused, not partly deleted');
 
+// the bus line (status `bus`, discovery.attachment)
+eq(fmt.bus_text({ bus: 'usb', path: '1-1.3' }), 'usb 1-1.3', 'bus: a USB modem');
+eq(fmt.bus_text({ bus: 'pci', bdf: '0000:01:00.0', driver: 'mhi-pci-generic', reset_method: [ 'bus' ] }),
+	'pci 0000:01:00.0 (mhi-pci-generic)', 'bus: a PCIe modem with its driver');
+eq(fmt.bus_text({ bus: 'pci', bdf: '0000:04:00.0', driver: 'mtk_t7xx', reset_method: [ 'bus' ] }),
+	'pci 0000:04:00.0 (mtk_t7xx)  [no ACPI reset: a modem reset cycles the radio]',
+	'bus: a t7xx without ACPI _RST says what a reset does there');
+eq(fmt.bus_text({ bus: 'pci', bdf: '0000:04:00.0', driver: 'mtk_t7xx', reset_method: [ 'acpi', 'bus' ] }),
+	'pci 0000:04:00.0 (mtk_t7xx)', 'bus: ...and one with it does not');
+eq(fmt.bus_text(null), null, 'bus: unknown -> no line');
+
 done('test_wwandctl_fmt');

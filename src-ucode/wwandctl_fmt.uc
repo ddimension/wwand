@@ -192,6 +192,27 @@ export function tai_text(tai, plmn)
 // is every non-MBIMEx backend, so the caller prints no row at all rather than a
 // placeholder.
 //
+// The bus a modem hangs on, as status `bus` reports it (discovery.attachment):
+// "usb 1-1.3" or "pci 0000:04:00.0 (mtk_t7xx)", null when unknown. A PCIe modem
+// whose driver cannot bring it back from a firmware reset says so, because
+// that changes what `wwandctl reset` does (hwops.firmware_reset_strands:
+// mtk_t7xx without an ACPI _RST in reset_method).
+export function bus_text(bus)
+{
+	if (bus?.bus == 'usb')
+		return sprintf('usb %s', bus.path ?? '?');
+
+	if (bus?.bus != 'pci')
+		return null;
+
+	let s = sprintf('pci %s%s', bus.bdf ?? '?', bus.driver ? sprintf(' (%s)', bus.driver) : '');
+
+	if (bus.driver == 'mtk_t7xx' && index(bus.reset_method ?? [], 'acpi') < 0)
+		s += '  [no ACPI reset: a modem reset cycles the radio]';
+
+	return s;
+};
+
 // THE DECISION LIVES HERE, not in the printf. wwandctl.uc is a script with a
 // top-level dispatch and no seam a test can reach; everything in it that judges
 // rather than prints belongs in this module, which is where reg_text and

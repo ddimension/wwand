@@ -11,7 +11,7 @@
 import { fmt_plmn, fmt_sig, fmt_locks, reg_text, packet_service_text,
 	collectd_lines, collectd_interval, recovery_text, radio_text, select_args, euicc_text,
 	raw_num, qmi_service_id, qmi_raw_payload, qmi_raw_text, mbim_raw_text,
-	sms_slots, sms_delete_args } from 'wwand.wwandctl_fmt';
+	sms_slots, sms_delete_args, bus_text } from 'wwand.wwandctl_fmt';
 
 import * as libubus from 'ubus';
 import * as fs from 'fs';
@@ -115,6 +115,11 @@ function cmd_status(args)
 			m.mbimex ? sprintf(' MBIMEx %s', m.mbimex) : '', m.device ?? '?');
 		printf('  state       %s%s\n', m.state,
 			m.control_note ? sprintf('  [%s]', m.control_note) : '');
+
+		let bus = bus_text(m.bus);
+
+		if (bus)
+			printf('  bus         %s\n', bus);
 		printf('  SIM         %simsi %s  iccid %s\n', m.sim_name ? sprintf('"%s"  ', m.sim_name) : '',
 			m.imsi ?? '-', m.iccid ?? '-');
 
