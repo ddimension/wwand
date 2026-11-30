@@ -11,6 +11,8 @@ export function create(opts)
 		present: { ...(opts?.present ?? {}) },
 		links: { ...(opts?.links ?? {}) },   // sysfs symlink targets (readlink)
 		dirs: { ...(opts?.dirs ?? {}) },     // directory listings (lsdir)
+		// wwan-framework links by name: { link_id, parentdev } (wwan_info)
+		wwan: { ...(opts?.wwan ?? {}) },
 		actions: [],
 		rc: opts?.rc ?? {},        // 'ip link add ...' -> nonzero rc override
 		qmimux_count: 0,
@@ -88,9 +90,14 @@ export function create(opts)
 		push(self.lock_waiters[path], fn);
 	};
 
+	self.wwan_info = function(name) {
+		return self.wwan[name] ?? null;
+	};
+
 	self.link_del = function(name) {
 		push(self.actions, sprintf('link_del %s', name));
 		delete self.present[sprintf('/sys/class/net/%s', name)];
+		delete self.wwan[name];
 
 		return true;
 	};
@@ -214,6 +221,23 @@ export function create(opts)
 			return false;
 
 		self.present[sprintf('/sys/class/net/%s', name)] = true;
+
+		return true;
+	};
+
+	// a wwan-framework session link: registered under the wwan device, so its
+	// `device` points there like the default link's (wwan_core.c:952)
+	self.link_add_wwan = function(name, parentdev, link_id) {
+		let action = sprintf('link_add_wwan %s parentdev %s linkid %d', name, parentdev, link_id);
+
+		push(self.actions, action);
+
+		if (self.rc[action])
+			return false;
+
+		self.present[sprintf('/sys/class/net/%s', name)] = true;
+		self.links[sprintf('/sys/class/net/%s/device', name)] = sprintf('../../../%s', parentdev);
+		self.wwan[name] = { link_id: link_id, parentdev: parentdev };
 
 		return true;
 	};

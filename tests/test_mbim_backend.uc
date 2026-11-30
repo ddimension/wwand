@@ -1415,4 +1415,99 @@ eq(fe_answers, 1, 'on_answer: an indication is not an answer to anything we aske
 		'custom: a name without the CUSTOM bit stands for nothing');
 }
 
+// --- MBIM Auth: AKA run by the modem (libmbim 1.32.0 data/mbim-service-auth.json)
+// Hand-built wire buffers: a wrong offset here would hand IMS a key that is
+// half CK and half AUTS, and nothing downstream could tell.
+{
+	let R = '00112233445566778899aabbccddeeff', A = 'ffeeddccbbaa99887766554433221100';
+	let rb = backend.auth_request(hexdec(R), hexdec(A), null);
+
+	eq(length(rb), 32, 'auth: an AKA query is RAND then AUTN, 32 bytes');
+	eq(hexenc(rb), R + A, 'auth: ...in that order, raw');
+
+	let ab = backend.auth_request(hexdec(R), hexdec(A), 'WLAN');
+	eq(struct.unpack('<II', substr(ab, 32, 8)), [ 40, 8 ], 'auth: AKAP names its network at offset 40, UTF-16');
+	eq(substr(ab, 40, 8), 'W\0L\0A\0N\0', 'auth: ...the name itself');
+
+	// Res[16] ResLen IK[16] CK[16] Auts[14]
+	let res = hexdec('0102030405060708') + "\0\0\0\0\0\0\0\0";
+	let ik = hexdec('11111111111111111111111111111111'), ck = hexdec('22222222222222222222222222222222');
+	let auts = hexdec('3333333333333333333333333333');
+	let wire = res + struct.pack('<I', 8) + ik + ck + auts;
+
+	eq(backend.auth_response(wire, false),
+		{ res: '0102030405060708', ik: hexenc(ik), ck: hexenc(ck) },
+		'auth: RES cut to ResLen, then IK, then CK');
+	eq(backend.auth_response(wire, true), { sync: true, auts: hexenc(auts) },
+		'auth: a sync failure answers the AUTS from the same layout');
+	eq(backend.auth_response(substr(wire, 0, 60), false), null, 'auth: a short buffer is no answer');
+	eq(backend.auth_response(res + struct.pack('<I', 2) + ik + ck + auts, false), null,
+		'auth: a RES shorter than 4 bytes is no answer');
+
+	let seen = null, reply = null, got = null;
+	let mc = { command_raw: (u, c, i, cb, o) => { seen = { u, c, i, o }; reply(cb); } };
+
+	reply = (cb) => cb(null, wire);
+	backend.auth_aka(mc, R, A, null, (e, r) => got = e ?? r);
+	eq([ seen.u, seen.c, seen.o.cmd_type ], [ backend.AUTH_SERVICE, 1, mbim.CMD_QUERY ],
+		'auth: AKA is a QUERY of cid 1 on the Auth service');
+	eq(seen.o.no_recovery, true, 'auth: a refused challenge does not count against the channel');
+	eq(got.res, '0102030405060708', 'auth: the keys come back in hex');
+
+	backend.auth_aka(mc, R, A, 'WLAN', (e, r) => got = e ?? r);
+	eq(seen.c, 2, "auth: AKA' (a network name given) is cid 2");
+
+	reply = (cb) => cb({ error: 'mbim', status: 36, info: wire });
+	backend.auth_aka(mc, R, A, null, (e, r) => got = e ?? r);
+	eq(got, { sync: true, auts: hexenc(auts) }, 'auth: status 36 is a resync, not an error');
+
+	// the FM350-GL answers a made-up challenge with status 36 and a zero AUTS
+	let zero = res + struct.pack('<I', 8) + ik + ck + substr("\0\0\0\0\0\0\0\0\0\0\0\0\0\0", 0, 14);
+	reply = (cb) => cb({ error: 'mbim', status: 36, info: zero });
+	backend.auth_aka(mc, R, A, null, (e, r) => got = e ?? r);
+	eq(got, { error: 'no_auts' }, 'auth: a resync with an all-zero AUTS is a failure, not a resync');
+
+	reply = (cb) => cb({ error: 'mbim', status: 35 });
+	backend.auth_aka(mc, R, A, null, (e, r) => got = e ?? r);
+	eq(got, { error: 'mac' }, 'auth: status 35 is a MAC failure');
+
+	reply = (cb) => cb({ error: 'unsupported_service', detail: 'auth/AKA' });
+	backend.auth_aka(mc, R, A, null, (e, r) => got = e ?? r);
+	eq(got.error, 'unsupported_service', 'auth: a modem without the service says so');
+}
+
+// --- Intel USB Profile: u32 byte length + UTF-16LE text, both ways
+// (Wireshark packet-mbim.c MBIM_CID_INTC_USBPROFILE)
+{
+	let req = backend.usb_profile_request('AT+X?');
+	eq(struct.unpack('<I', substr(req, 0, 4))[0], 10, 'usb profile: the length counts bytes, not characters');
+	eq(substr(req, 4), 'A\0T\0+\0X\0?\0', 'usb profile: the text in UTF-16LE, unpadded');
+
+	let ans = struct.pack('<I', 4) + 'O\0K\0';
+	eq(backend.usb_profile_response(ans), 'OK', 'usb profile: the answer decodes');
+	eq(backend.usb_profile_response(struct.pack('<I', 40) + 'O\0K\0'), null,
+		'usb profile: a length past the buffer is no answer');
+	eq(backend.usb_profile_response(struct.pack('<I', 3) + 'O\0K\0'), null,
+		'usb profile: an odd byte count is no UTF-16');
+
+	let seen = null, got = null;
+	backend.usb_profile({ command_raw: (u, c, i, cb, o) => { seen = { u, c, o }; cb(null, ans); } },
+		'AT+X?', (e, r) => got = e ?? r);
+	eq([ seen.u, seen.c, seen.o.cmd_type, seen.o.no_recovery, got ],
+		[ backend.USB_PROFILE_SERVICE, 1, null, true, 'OK' ],
+		'usb profile: a SET of cid 1, never a recovery vote');
+	eq(mbim.service_name(backend.USB_PROFILE_SERVICE), 'intel_usb_profile', 'usb profile: named in the logs');
+}
+
+// --- MS Host Shutdown: NOTIFY is an empty SET (data/mbim-service-ms-host-shutdown.json)
+{
+	let seen = null, got = 'unset';
+	backend.host_shutdown({ command_raw: (u, c, i, cb, o) => { seen = { u, c, i, o }; cb(null, ''); } },
+		(e) => got = e);
+	eq([ seen.u, seen.c, seen.i ], [ '883b7c26-985f-43fa-9804-27d7fb80959c', 1, '' ],
+		'host shutdown: cid 1 on the MS Host Shutdown service, no body');
+	eq([ seen.o.cmd_type, seen.o.no_recovery, got ], [ null, true, null ],
+		'host shutdown: a SET (the default), never a recovery vote');
+}
+
 done('test_mbim_backend');

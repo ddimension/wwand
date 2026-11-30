@@ -447,6 +447,25 @@ export function default_fx(log)
 	if (type(require('wwand_io').rmnet_mux_id) == 'function')
 		self.rmnet_mux_id = (name) => require('wwand_io').rmnet_mux_id(name);
 
+	// a session link on a wwan-framework modem (`type wwan`, IFLA_PARENT_DEV_NAME
+	// + IFLA_WWAN_LINK_ID), which ucode's rtnl module cannot encode either. Left
+	// unset by an older wwand_io.so, and the `wwan` datapath's probe then says
+	// no — the modem keeps its one untagged session instead of failing.
+	if (type(require('wwand_io').wwan_info) == 'function')
+		self.wwan_info = (name) => require('wwand_io').wwan_info(name);
+
+	if (type(require('wwand_io').wwan_add) == 'function')
+		self.link_add_wwan = (name, parentdev, link_id) => {
+			let qmit = require('wwand_io');
+
+			if (qmit.wwan_add(name, parentdev, link_id))
+				return true;
+
+			self.last_error = qmit.last_error();
+
+			return false;
+		};
+
 	// set the kernel's IPv6 interface identifier (IFLA_INET6_TOKEN), nested
 	// two levels inside IFLA_AF_SPEC -> AF_INET6. ucode's rtnl module does not
 	// expose it (its af_spec.inet6 table has only mode/flags/conf) and there is
@@ -746,20 +765,122 @@ export function pin_runtime_pm(fx, device)
 // signal, and it is enough: wwand owns the link layer of a modem datapath
 // netdev by design, so a stacked child of it that the config does not name is
 // ours to remove — rmnet on the QMI path, VLAN on the cdc_mbim session path.
+// The wwan DEVICE (/sys/class/wwan/<name>) a netdev of the kernel's wwan
+// framework belongs to, or null for any other netdev. That framework's session
+// links are not stacked on one another — each is its own netdev whose `device`
+// is the wwan device (SET_NETDEV_DEV in wwan_rtnl_alloc, wwan_core.c:952,
+// linux 6.18.55) — so the device, not the iflink, is what ties them together,
+// and it is the IFLA_PARENT_DEV_NAME a new link is created under.
+export function wwan_parentdev(fx, netdev)
+{
+	let l = fx.readlink ? fx.readlink(sprintf('/sys/class/net/%s/device', netdev)) : null;
+	let dev = l ? substr(l, rindex(l, '/') + 1) : null;
+
+	return (dev && fx.exists(sprintf('/sys/class/wwan/%s', dev))) ? dev : null;
+};
+
+// The kernel driver behind a wwan device (its bus device's driver), or null.
+function wwan_driver(fx, wdev)
+{
+	let l = fx.readlink ? fx.readlink(sprintf('/sys/class/wwan/%s/device/driver', wdev)) : null;
+
+	return l ? substr(l, rindex(l, '/') + 1) : null;
+}
+
+// The drivers whose wwan link id IS the MBIM session id, which is what the
+// `wwan` datapath assumes when it hands entry.id to both. mtk_t7xx puts the
+// link id straight into the DPMAIF interface index (t7xx_ccmni_wwan_newlink,
+// t7xx_netdev.c:290-310, linux 6.18.55). mhi_wwan_mbim does NOT belong here:
+// it adds a per-controller base (`link->session = mhi_mbim_get_link_mux_id(
+// cntrl) + if_id`, nonzero for three Foxconn controller models,
+// mhi_wwan_mbim.c:98-105,567, linux 6.18.55), so session N on the control plane
+// would be base + N on the data path until that mapping is modelled here.
+const WWAN_SESSION_DRIVERS = { mtk_t7xx: true };
+
+// The ifalias a link the `wwan` datapath created carries. An operator can
+// make a `type wwan` link of their own on the same device; created later than
+// the default link it looks exactly like one of ours, and neither its name nor
+// its ifindex says otherwise. Only a link carrying this marker is ever renamed
+// or removed by wwand.
+export const WWAN_OWNER = 'wwand';
+
+function wwan_owned(fx, name)
+{
+	return trim(fx.read(sprintf('/sys/class/net/%s/ifalias', name)) ?? '') == WWAN_OWNER;
+}
+
+// every link on wwan device `wdev`, as the KERNEL reports it (wwand_io
+// wwan_info: link id and parent): [ { name, link_id, owned } ]; [] without the
+// helper, so an older wwand_io.so never deletes anything here
+function wwan_siblings(fx, wdev)
+{
+	let out = [];
+
+	if (!fx.wwan_info)
+		return out;
+
+	for (let path in (fx.glob('/sys/class/net/*') ?? [])) {
+		let name = substr(path, rindex(path, '/') + 1);
+		let wi = fx.wwan_info(name);
+
+		if (wi?.parentdev == wdev && wi.link_id != null)
+			push(out, { name: name, link_id: wi.link_id, owned: wwan_owned(fx, name) });
+	}
+
+	return out;
+}
+
 function prune_mux_children(fx, netdev, wanted)
 {
 	if (!fx.link_del)
-		return;
-
-	let ifindex = trim(fx.read(sprintf('/sys/class/net/%s/ifindex', netdev)) ?? '');
-
-	if (!length(ifindex))
 		return;
 
 	let keep = {};
 
 	for (let w in (wanted ?? []))
 		keep[w] = true;
+
+	// a wwan-framework parent's session links hang on its wwan device, not on
+	// its ifindex: the ones wwand made (WWAN_OWNER) that the config no longer
+	// names go; the default link (id 0) and anyone else's link never do
+	let wdev = wwan_parentdev(fx, netdev);
+
+	// ...and none on an id two links share: t7xx keeps one slot per id, and
+	// removing the link that does not hold it trips the driver's WARN_ON and
+	// leaves the netdev registered (t7xx_ccmni_wwan_dellink, t7xx_netdev.c:
+	// 315-327, linux 6.18.55)
+	let sibs = wdev ? wwan_siblings(fx, wdev) : [];
+	let per_id = {};
+
+	for (let l in sibs) {
+		let k = sprintf('%d', l.link_id);
+
+		per_id[k] = (per_id[k] ?? 0) + 1;
+	}
+
+	if (wdev)
+		for (let l in sibs) {
+			if (l.name == netdev || keep[l.name] || l.link_id == 0 || !l.owned)
+				continue;
+
+			if (per_id[sprintf('%d', l.link_id)] > 1) {
+				fx.log('warn', sprintf('datapath: wwan session %d on %s is held by more than one link — not removing %s',
+					l.link_id, wdev, l.name));
+				continue;
+			}
+
+			if (fx.link_del(l.name))
+				fx.log('notice', sprintf('datapath: removed stale wwan session link %s (session %d on %s)',
+					l.name, l.link_id, wdev));
+			else
+				fx.log('warn', sprintf('datapath: could not remove stale wwan session link %s%s',
+					l.name, fx.last_error ? sprintf(': %s', fx.last_error) : ''));
+		}
+
+	let ifindex = trim(fx.read(sprintf('/sys/class/net/%s/ifindex', netdev)) ?? '');
+
+	if (!length(ifindex))
+		return;
 
 	for (let path in (fx.glob('/sys/class/net/*') ?? [])) {
 		let name = substr(path, rindex(path, '/') + 1);
@@ -1010,6 +1131,139 @@ function setup_vlan_links(fx, ctx)
 	return mux_devs;
 }
 
+// wwan-framework session datapath (mtk_t7xx): session 0 is the framework's
+// default link — the parent netdev itself — and every session > 0 is a link of
+// its own, created under the same wwan device with the session id as its link
+// id. VLANs cannot do this here: t7xx's netdevs are ARPHRD_NONE and
+// VLAN-challenged, and 8021q refuses them (net/8021q/vlan.c:133-136 against
+// t7xx_netdev.c:235,251, linux 6.18.55; HW-seen on an FM350-GL, 2026-11-30).
+//
+// IDENTIFIED BY LINK ID, never by name alone. mtk_t7xx keeps one slot per id
+// and a second link with an id in use overwrites it without a check
+// (t7xx_ccmni_wwan_newlink, t7xx_netdev.c:297-303, 6.18.55) — the first link
+// then receives nothing and its removal trips the driver's WARN_ON. So before
+// a link is created its id must be free, a link already holding it is adopted
+// only under the name the config wants, and one under another name is
+// replaced only when wwand made it (WWAN_OWNER).
+//
+// No trunk, so no parent MTU to raise: each link carries its own MTU, which the
+// shared code sets from ctx.mux_mtus like any child's.
+function setup_wwan_links(fx, ctx)
+{
+	let mux_devs = [];
+	let wdev = wwan_parentdev(fx, ctx.netdev);
+
+	if (!wdev)
+		return mux_devs;
+
+	if (!fx.link_add_wwan || !fx.wwan_info) {
+		fx.log('err', sprintf('datapath wwan: this wwand_io.so cannot create wwan links (no wwan_add/wwan_info) — only session 0 on %s works until wwand is updated',
+			ctx.netdev));
+		return mux_devs;
+	}
+
+	// every link per id: a list, because two links on one id can already exist
+	// (made outside wwand) and the slot behind them is t7xx's to corrupt
+	let by_id = {}, seen = {};
+
+	for (let l in wwan_siblings(fx, wdev))
+		push(by_id[sprintf('%d', l.link_id)] ??= [], l);
+
+	for (let entry in ctx.mux) {
+		let child = ctx.child_name(entry);
+		let key = sprintf('%d', entry.id);
+
+		if (child == null)
+			continue;   // session 0 is the default link, the parent
+
+		if (seen[key]) {
+			fx.log('err', sprintf('datapath wwan: session %d is configured twice — %s gets no link', entry.id, child));
+			continue;
+		}
+
+		seen[key] = true;
+		ctx.mux_mtus[child] = entry.mtu;
+
+		if (length(by_id[key] ?? []) > 1) {
+			fx.log('err', sprintf('datapath wwan: session %d on %s is held by %d links (%s) — touching none, %s gets no link',
+				entry.id, wdev, length(by_id[key]), join(', ', map(by_id[key], (l) => l.name)), child));
+			continue;
+		}
+
+		let have = by_id[key]?.[0];
+
+		if (have?.name == child && have.owned) {
+			push(mux_devs, child);   // already there (daemon restart)
+			continue;
+		}
+
+		// right name and id but not made by wwand is an operator's link: it
+		// is not taken over, which would hand its MTU and state to netifd
+		if (have && !have.owned) {
+			fx.log('err', sprintf('datapath wwan: session %d on %s is held by %s, which wwand did not create — leaving it, %s gets no link',
+				entry.id, wdev, have.name, child));
+			continue;
+		}
+
+		// the NAME may be held by a link of ours for another session — the
+		// config moved this interface to a new session id. The prune kept it
+		// (its name is wanted), so it goes here, or the name stays blocked;
+		// but not off an id it shares with another link (the prune's t7xx
+		// WARN_ON, above). ALL of this is checked before anything is removed:
+		// freeing the id and then finding the name blocked would cost a
+		// working session for nothing.
+		let occ = null;
+
+		if (fx.exists(sprintf('/sys/class/net/%s', child))) {
+			let wi = fx.wwan_info(child);
+			let shared = length(by_id[sprintf('%d', wi?.link_id ?? -1)] ?? []) > 1;
+
+			if (!(wi?.parentdev == wdev && wi.link_id > 0 && !shared && wwan_owned(fx, child))) {
+				fx.log('err', sprintf('datapath wwan: %s is taken by a netdev that is not session %d on %s',
+					child, entry.id, wdev));
+				continue;
+			}
+
+			occ = wi;
+		}
+
+		if (have && !fx.link_del(have.name)) {
+			fx.log('err', sprintf('datapath wwan: could not free session %d from %s%s', entry.id, have.name,
+				fx.last_error ? sprintf(': %s', fx.last_error) : ''));
+			continue;
+		}
+
+		if (occ) {
+			if (!fx.link_del(child)) {
+				fx.log('err', sprintf('datapath wwan: could not take %s off session %d%s', child, occ.link_id,
+					fx.last_error ? sprintf(': %s', fx.last_error) : ''));
+				continue;
+			}
+
+			fx.log('notice', sprintf('datapath wwan: %s moved from session %d to %d', child, occ.link_id, entry.id));
+		}
+
+		if (!fx.link_add_wwan(child, wdev, entry.id)) {
+			fx.log('err', sprintf('failed to create wwan link %s (session %d on %s)%s',
+				child, entry.id, wdev,
+				fx.last_error ? sprintf(': %s', fx.last_error) : ''));
+			continue;
+		}
+
+		// unmarked, the link could never be told from an operator's after a
+		// restart — and so never be replaced or removed: not kept at all
+		if (!fx.write(sprintf('/sys/class/net/%s/ifalias', child), WWAN_OWNER)) {
+			fx.log('err', sprintf('datapath wwan: could not mark %s as wwand\'s — removing it again', child));
+			fx.link_del(child);
+			continue;
+		}
+
+		push(mux_devs, child);
+	}
+
+	return mux_devs;
+}
+
 // pass_through is qmi_wwan's way of handing raw QMAP frames to rmnet. A driver
 // without the `qmi` group never parses the frames itself, so it needs no such
 // switch — rmnet stacks on it directly (mhi_net/MHI).
@@ -1070,9 +1324,28 @@ const BUILTIN = {
 		child_name: (netdev, entry) => (entry.id > 0)
 			? (entry.name ?? sprintf('%s.%d', netdev, entry.id))
 			: null,
-		// No probe on purpose. It is the only datapath cdc_mbim has, the MBIM
-		// backend names it, and there is nothing to recognise: a probe here
-		// would either be a tautology or lock out the one caller.
+		// No probe on purpose. It is the fallback for every MBIM modem that
+		// `wwan` below does not claim, and there is nothing to recognise: a
+		// probe here would either be a tautology or lock out the one caller.
+	},
+	wwan: {
+		proto: [ 'mbim' ],
+		description: 'MBIM sessions as wwan-framework links (mtk_t7xx)',
+		links: setup_wwan_links,
+		aggregate: false,
+		programs_parent: false,
+		child_name: (netdev, entry) => (entry.id > 0)
+			? (entry.name ?? sprintf('%ss%d', netdev, entry.id))
+			: null,
+		// a wwan device whose driver maps link id to session id. NOT gated on
+		// the wwand_io.so helpers: without them `vlan` would be next, and
+		// 8021q refuses these netdevs — setup_wwan_links names the missing
+		// helper instead
+		probe: (fx, netdev) => {
+			let wdev = wwan_parentdev(fx, netdev);
+
+			return wdev != null && WWAN_SESSION_DRIVERS[wwan_driver(fx, wdev)] == true;
+		},
 	},
 };
 
@@ -1082,7 +1355,7 @@ const BUILTIN = {
 // rmnet before qmimux is preserved from years of field use, not alphabetical
 // luck. A protocol appearing in no entry gets no built-in at all — NCM's
 // cdc_ncm/cdc_ether datapath has no mux to pick.
-const BUILTIN_ORDER = [ 'rmnet', 'qmimux', 'vlan' ];
+const BUILTIN_ORDER = [ 'rmnet', 'qmimux', 'wwan', 'vlan' ];
 
 // the control protocols a datapath declares itself for. The default is `qmi`:
 // an add-on written before this field existed was necessarily a QMI one, and
@@ -1447,7 +1720,7 @@ export function setup(fx, opts)
 		// raw-IP trunk, which is a qmi_wwan framing mode with a sysfs knob
 		// behind it. The two were one name, and the status line then told an
 		// MBIM operator their modem was in a mode it does not have.
-		let plain = (backend == 'vlan') ? 'untagged' : 'raw_ip';
+		let plain = (backend == 'vlan' || backend == 'wwan') ? 'untagged' : 'raw_ip';
 
 		fx.log('notice', sprintf('datapath: %s selected but no mux channels configured — %s',
 			backend, (plain == 'untagged')

@@ -662,6 +662,182 @@ eq(netlink.select_backend(fx, 'wwan0', 'auto', true, null, { proto: 'ncm' }), nu
 eq(netlink.select_backend(fx, 'wwan0', 'raw_ip', true, null, { proto: 'mbim' }), 'raw_ip',
 	'mbim: raw_ip switches the session mux off');
 
+// --- wwan-framework session datapath (the built-in `wwan` backend) ---------
+//
+// mtk_t7xx (FM350-GL): its netdevs are ARPHRD_NONE and VLAN-challenged, so
+// 8021q refuses them (net/8021q/vlan.c:133-136 against
+// t7xx_netdev.c:235,251, linux 6.18.55; HW-seen 2026-11-30) and a second MBIM
+// session needs a link of its own under the wwan device instead.
+
+const T7X = { '/sys/class/wwan/wwan0/device/driver': '../../../../bus/pci/drivers/mtk_t7xx' };
+let wwan_box = (extra) => fakefx.create({
+	present: { '/sys/class/net/wwan0': true, '/sys/class/wwan/wwan0': true, ...(extra?.present ?? {}) },
+	links: { '/sys/class/net/wwan0/device': '../../../wwan0', ...T7X, ...(extra?.links ?? {}) },
+	files: { '/sys/class/net/wwan0/ifindex': "3\n", ...(extra?.files ?? {}) },
+	wwan: { wwan0: { link_id: 0, parentdev: 'wwan0' }, ...(extra?.wwan ?? {}) },
+});
+
+fx = wwan_box();
+res = netlink.setup(fx, {
+	netdev: 'wwan0', backend: 'wwan',
+	mux: [ { id: 1, name: 'wwand0', mtu: 1500 }, { id: 2, name: 'wwims', mtu: 1400 } ],
+});
+
+eq([ res.ok, res.backend ], [ true, 'wwan' ], 'wwan: setup runs the wwan datapath');
+eq(res.mux_devs, [ 'wwand0', 'wwims' ], 'wwan: one link per session, named after the context');
+ok(fx.action_index('link_add_wwan wwand0 parentdev wwan0 linkid 1') >= 0, 'wwan: session 1 under the wwan DEVICE');
+ok(fx.action_index('link_add_wwan wwims parentdev wwan0 linkid 2') >= 0, 'wwan: session 2 likewise');
+ok(fx.action_index('write /sys/class/net/wwims/ifalias wwand') >= 0, 'wwan: a link wwand made is marked as its own');
+eq(length(fx.matching('link_add_vlan')), 0, 'wwan: no vlan is tried');
+eq(fx.action_index('link_set wwan0 down'), -1, 'wwan: the parent is never bounced');
+eq(length(fx.matching('link_set wwan0 mtu')), 0, 'wwan: no trunk, so no parent MTU');
+ok(fx.action_index('link_set wwims mtu 1400') >= 0, 'wwan: each link gets its own MTU');
+eq(res.urb_size, null, 'wwan: no QMAP urb arithmetic');
+
+fx = wwan_box();
+res = netlink.setup(fx, { netdev: 'wwan0', backend: 'wwan', mux: [ { id: 0, name: null } ] });
+eq([ res.backend, length(fx.matching('link_add_wwan')) ], [ 'untagged', 0 ],
+	'wwan: session 0 alone is the default link, untagged');
+
+fx = wwan_box();
+res = netlink.setup(fx, { netdev: 'wwan0', backend: 'wwan', mux: [ { id: 4 } ] });
+eq(res.mux_devs, [ 'wwan0s4' ], 'wwan: default name is <parent>s<session>');
+
+// THE LINK ID DECIDES, not the name: mtk_t7xx overwrites its slot when a
+// second link takes an id in use (t7xx_netdev.c:297-303, 6.18.55)
+fx = wwan_box({ present: { '/sys/class/net/wwand0': true },
+	wwan: { wwand0: { link_id: 1, parentdev: 'wwan0' } },
+	files: { '/sys/class/net/wwand0/ifalias': "wwand\n" } });
+res = netlink.setup(fx, { netdev: 'wwan0', backend: 'wwan', mux: [ { id: 1, name: 'wwand0' } ] });
+eq([ res.mux_devs, length(fx.matching('link_add_wwan')) ], [ [ 'wwand0' ], 0 ],
+	'wwan: the session already there under the wanted name is adopted, nothing created');
+
+fx = wwan_box({ present: { '/sys/class/net/oldname': true },
+	wwan: { oldname: { link_id: 1, parentdev: 'wwan0' } },
+	files: { '/sys/class/net/oldname/ifalias': "wwand\n" } });
+res = netlink.setup(fx, { netdev: 'wwan0', backend: 'wwan', mux: [ { id: 1, name: 'wwand0' } ] });
+ok(fx.action_index('link_del oldname') >= 0 &&
+   fx.action_index('link_del oldname') < fx.action_index('link_add_wwan wwand0 parentdev wwan0 linkid 1'),
+	'wwan: our own link holding the session under another name is removed BEFORE the id is reused');
+
+fx = wwan_box({ present: { '/sys/class/net/theirs': true },
+	wwan: { theirs: { link_id: 1, parentdev: 'wwan0' } } });
+res = netlink.setup(fx, { netdev: 'wwan0', backend: 'wwan', mux: [ { id: 1, name: 'wwand0' } ] });
+eq([ fx.action_index('link_del theirs'), length(fx.matching('link_add_wwan')) ], [ -1, 0 ],
+	'wwan: a session held by a link wwand did not make is left alone and not duplicated');
+
+fx = wwan_box({ present: { '/sys/class/net/wwand0': true } });
+res = netlink.setup(fx, { netdev: 'wwan0', backend: 'wwan', mux: [ { id: 1, name: 'wwand0' } ] });
+eq(length(fx.matching('link_add_wwan')), 0, 'wwan: a name taken by some other netdev is not built over');
+
+// the config moved a stable name to another session: our link under that
+// name (the prune keeps it, the name is wanted) is replaced, not a dead end
+fx = wwan_box({ present: { '/sys/class/net/wwand0': true },
+	wwan: { wwand0: { link_id: 1, parentdev: 'wwan0' } },
+	files: { '/sys/class/net/wwand0/ifalias': "wwand\n" } });
+res = netlink.setup(fx, { netdev: 'wwan0', backend: 'wwan', mux: [ { id: 2, name: 'wwand0' } ] });
+ok(fx.action_index('link_del wwand0') >= 0 && fx.action_index('link_add_wwan wwand0 parentdev wwan0 linkid 2') >= 0,
+	'wwan: a stable name moved to another session gets a new link');
+eq(res.mux_devs, [ 'wwand0' ], 'wwan: ...under the same name');
+
+// two links already on one id (made outside wwand): neither is touched
+fx = wwan_box({ present: { '/sys/class/net/x1': true, '/sys/class/net/x2': true },
+	wwan: { x1: { link_id: 1, parentdev: 'wwan0' }, x2: { link_id: 1, parentdev: 'wwan0' } },
+	files: { '/sys/class/net/x1/ifalias': "wwand\n" } });
+res = netlink.setup(fx, { netdev: 'wwan0', backend: 'wwan', mux: [ { id: 1, name: 'wwand0' } ] });
+eq([ length(fx.matching('link_del x')), length(fx.matching('link_add_wwan')) ], [ 0, 0 ],
+	'wwan: an id held by two links is left alone, nothing added on top');
+
+// an operator's link with exactly the wanted name and id is not taken over
+fx = wwan_box({ present: { '/sys/class/net/wwand0': true },
+	wwan: { wwand0: { link_id: 1, parentdev: 'wwan0' } } });
+res = netlink.setup(fx, { netdev: 'wwan0', backend: 'wwan', mux: [ { id: 1, name: 'wwand0' } ] });
+eq([ res.mux_devs ?? [], length(fx.matching('link_del wwand0')), length(fx.matching('link_set wwand0')) ],
+	[ [], 0, 0 ], 'wwan: an unmarked link under the wanted name and id is neither adopted nor touched');
+
+// a stable name moving off an id it shares with another link: nothing removed
+fx = wwan_box({ present: { '/sys/class/net/wwand0': true, '/sys/class/net/x9': true },
+	wwan: { wwand0: { link_id: 1, parentdev: 'wwan0' }, x9: { link_id: 1, parentdev: 'wwan0' } },
+	files: { '/sys/class/net/wwand0/ifalias': "wwand\n" } });
+res = netlink.setup(fx, { netdev: 'wwan0', backend: 'wwan', mux: [ { id: 2, name: 'wwand0' } ] });
+eq([ length(fx.matching('link_del')), length(fx.matching('link_add_wwan')) ], [ 0, 0 ],
+	'wwan: a name on a shared id is not moved — the t7xx slot is not ours to free');
+
+// ...and with the requested id held elsewhere as well: the blocked name is
+// found before anything on either id is touched, and nothing is created
+fx = wwan_box({ present: { '/sys/class/net/wwand0': true, '/sys/class/net/x9': true,
+                           '/sys/class/net/old2': true },
+	wwan: { wwand0: { link_id: 1, parentdev: 'wwan0' }, x9: { link_id: 1, parentdev: 'wwan0' },
+	        old2: { link_id: 2, parentdev: 'wwan0' } },
+	files: { '/sys/class/net/wwand0/ifalias': "wwand\n", '/sys/class/net/old2/ifalias': "wwand\n" } });
+res = netlink.setup(fx, { netdev: 'wwan0', backend: 'wwan', mux: [ { id: 2, name: 'wwand0' } ] });
+eq([ fx.action_index('link_del wwand0'), fx.action_index('link_del x9'), length(fx.matching('link_add_wwan')) ],
+	[ -1, -1, 0 ], 'wwan: a blocked name leaves the shared id alone and builds nothing');
+
+// a link that cannot be marked as ours is not kept: after a restart it could
+// never be told from an operator's
+fx = wwan_box();
+let w0 = fx.write;
+fx.write = (p, d) => (index(p, '/ifalias') >= 0) ? false : w0(p, d);
+res = netlink.setup(fx, { netdev: 'wwan0', backend: 'wwan', mux: [ { id: 1, name: 'wwand0' } ] });
+ok(fx.action_index('link_del wwand0') >= 0, 'wwan: an unmarkable new link is removed again');
+eq(res.mux_devs ?? [], [], 'wwan: ...and not handed to the interface');
+
+fx = wwan_box();
+res = netlink.setup(fx, { netdev: 'wwan0', backend: 'wwan',
+	mux: [ { id: 1, name: 'a' }, { id: 1, name: 'b' } ] });
+eq(length(fx.matching('linkid 1')), 1, 'wwan: a session configured twice gets one link');
+
+// an older wwand_io.so: the datapath is still the one selected (vlan cannot
+// serve these netdevs), and setup says what is missing
+fx = wwan_box();
+fx.link_add_wwan = null;
+eq(netlink.select_backend(fx, 'wwan0', 'auto', true, null, { proto: 'mbim' }), 'wwan',
+	'wwan: selected without the helper too — vlan would be refused by the kernel');
+res = netlink.setup(fx, { netdev: 'wwan0', backend: 'wwan', mux: [ { id: 1, name: 'wwand0' } ] });
+eq(res.ok, false, 'wwan: ...and a channel it cannot build is an error, not a quiet untagged');
+
+// selection: only a driver whose link id IS the session id
+fx = wwan_box();
+eq(netlink.select_backend(fx, 'wwan0', 'auto', true, null, { proto: 'mbim' }), 'wwan',
+	'wwan: auto selects wwan for an mtk_t7xx modem');
+eq(netlink.select_backend(fx, 'wwan0', 'auto', true, null, { proto: 'qmi' }), null,
+	'wwan: never for a QMI modem');
+fx = wwan_box({ links: { '/sys/class/wwan/wwan0/device/driver': '../../../../bus/mhi/drivers/mhi_wwan_mbim' } });
+eq(netlink.select_backend(fx, 'wwan0', 'auto', true, null, { proto: 'mbim' }), 'vlan',
+	'wwan: not for mhi_wwan_mbim, whose sessions carry a per-controller offset');
+fx = fakefx.create();
+eq(netlink.select_backend(fx, 'wwan0', 'auto', true, null, { proto: 'mbim' }), 'vlan',
+	'wwan: a cdc_mbim netdev (no wwan device) keeps vlan');
+
+// prune: only links wwand made, only sessions, never the default link
+fx = fakefx.create({
+	present: { '/sys/class/net/wwan1': true, '/sys/class/net/wwand0': true,
+	           '/sys/class/net/wwims': true, '/sys/class/net/wwold': true,
+	           '/sys/class/net/admin': true, '/sys/class/wwan/wwan0': true },
+	links: { '/sys/class/net/wwan1/device': '../../../wwan0', ...T7X },
+	files: { '/sys/class/net/wwand0/ifalias': "wwand\n", '/sys/class/net/wwims/ifalias': "wwand\n",
+	         '/sys/class/net/wwold/ifalias': "wwand\n", '/sys/class/net/wwan1/ifindex': "3\n" },
+	wwan: { wwan1: { link_id: 0, parentdev: 'wwan0' }, wwand0: { link_id: 1, parentdev: 'wwan0' },
+	        wwims: { link_id: 2, parentdev: 'wwan0' }, wwold: { link_id: 3, parentdev: 'wwan0' },
+	        admin: { link_id: 4, parentdev: 'wwan0' } },
+});
+res = netlink.setup(fx, { netdev: 'wwan1', backend: 'wwan', mux: [ { id: 1, name: 'wwand0' } ] });
+ok(fx.action_index('link_del wwold') >= 0, 'wwan prune: a session link of ours the config dropped goes');
+ok(fx.action_index('link_del wwims') >= 0, 'wwan prune: ...likewise');
+eq(fx.action_index('link_del wwand0'), -1, 'wwan prune: the wanted one stays');
+eq(fx.action_index('link_del admin'), -1, 'wwan prune: an operator\'s own link (no marker) stays');
+
+fx = fakefx.create({
+	present: { '/sys/class/net/wwand0': true, '/sys/class/net/wwan1': true, '/sys/class/wwan/wwan0': true },
+	links: { '/sys/class/net/wwand0/device': '../../../wwan0', ...T7X },
+	files: { '/sys/class/net/wwan1/ifalias': "wwand\n" },
+	wwan: { wwand0: { link_id: 1, parentdev: 'wwan0' }, wwan1: { link_id: 0, parentdev: 'wwan0' } },
+});
+netlink.setup(fx, { netdev: 'wwand0', backend: 'wwan', mux: [] });
+eq(fx.action_index('link_del wwan1'), -1,
+	'wwan prune: the default link (id 0) is never removed, whatever it carries');
+
 // --- VRF compatibility invariant --------------------------------------------
 // The datapath layer must only ever touch the link layer (mux creation, MTU,
 // carrier, rename, up/down) and sysctl/qmi sysfs — never IP addresses or
@@ -1124,7 +1300,7 @@ let byname = {};
 for (let e in cat)
 	byname[e.name] = e;
 
-eq(sort(keys(byname)), [ 'auto', 'ethernet', 'qmimux', 'raw_ip', 'rmnet', 'untagged', 'vlan' ],
+eq(sort(keys(byname)), [ 'auto', 'ethernet', 'qmimux', 'raw_ip', 'rmnet', 'untagged', 'vlan', 'wwan' ],
 	'catalog: every built-in and pseudo-mode is listed');
 eq(byname.rmnet.proto, [ 'qmi' ], 'catalog: rmnet is a qmi datapath');
 eq(byname.qmimux.proto, [ 'qmi' ], 'catalog: qmimux too');

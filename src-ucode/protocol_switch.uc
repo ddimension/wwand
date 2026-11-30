@@ -108,6 +108,12 @@ export function switch_protocol(modem, target, cb)
 	if (!modem.at)
 		return cb({ error: 'no_at_port' });
 
+	// every recipe ends in a firmware reset, which a modem on a bus that cannot
+	// bring it back would not survive (hwops.firmware_reset_strands) — refused
+	// before the mode is changed, since a radio cycle cannot apply it
+	if (modem.reset_strands)
+		return cb({ error: 'unsafe_reset', detail: modem.reset_strands });
+
 	let want = recipe.values[target];
 
 	if (want == null)

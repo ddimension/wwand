@@ -88,6 +88,9 @@ export function create(opts)
 		device: opts.device,
 		protocol: 'mbim',
 		config: opts.config ?? {},
+		// why a firmware reset would strand this modem on its bus, or null
+		// (hwops.firmware_reset_strands); self.reset cycles the radio then
+		reset_strands: opts.reset_strands ?? null,
 		timing: { ...TIMING_DEFAULTS, ...(opts.timing ?? {}) },
 
 		state: 'ABSENT',
@@ -2970,7 +2973,66 @@ export function create(opts)
 		     any_service: true });
 	};
 
+	// the card's AKA, run by the modem over the MBIM Auth service
+	// (mbim_backend.auth_aka); network_name non-null makes it AKA' (AKAP).
+	// A modem that does not list the service answers unsupported_service.
+	self.sim_auth = function(rand_hex, autn_hex, network_name, cb) {
+		if (!self.mbim)
+			return cb({ error: 'not_ready' });
+
+		mbim_backend.auth_aka(self.mbim, rand_hex, autn_hex, network_name, cb);
+	};
+
+	// one text command over the Intel USB Profile service (mbim_backend
+	// usb_profile); a modem that does not list it answers unsupported_service
+	self.usb_profile = function(text, cb) {
+		if (!self.mbim)
+			return cb({ error: 'not_ready' });
+
+		mbim_backend.usb_profile(self.mbim, text, cb);
+	};
+
+	// tell the modem the host is about to power down (MS Host Shutdown). Only
+	// for a modem that lists the service; one that does not is not asked, and
+	// the answer says which of the two it was — never an error, because a
+	// shutdown that waits on a modem without the service would only be slower.
+	self.host_shutdown = function(cb) {
+		if (!self.mbim || self.mbim.offers(mbim_backend.HOST_SHUTDOWN_SERVICE) !== true)
+			return cb(null, { notified: false });
+
+		mbim_backend.host_shutdown(self.mbim, (err) =>
+			cb(null, err ? { notified: false, error: err.error ?? 'mbim', status: err.status }
+			             : { notified: true }));
+	};
+
 	self.reset = function(cb) {
+		// A MODEM A FIRMWARE RESET WOULD STRAND gets a radio cycle instead —
+		// the radio off and on with its sessions released, which the firmware
+		// survives. Every reset reaches the firmware through here (modem_reset,
+		// the ladder's modem_reset rung, the zero-rx watchdog), so this is the
+		// one place to hold it back. Weaker than a reboot for a hung firmware,
+		// but the reboot loses the modem until the box is power-cycled
+		// (hwops.firmware_reset_strands has the measurements).
+		if (self.reset_strands) {
+			log('warn', sprintf('modem reset: %s — cycling the radio instead', self.reset_strands));
+
+			if (self._reattaching)
+				return cb(null, { resetting: false, action: 'none', busy: true,
+				                  note: self.reset_strands + '; a radio cycle is already running' });
+
+			// a radio parked off (option lowpower, a plugin's hold) has nothing
+			// to cycle, and the cycle's radio-on would undo the park behind its
+			// back — the reason the ladder's own cycle checks the same flags
+			if (self.lowpower_parked || self._plugin_held)
+				return cb(null, { resetting: false, action: 'none',
+				                  note: self.reset_strands + '; the radio is parked off, nothing to cycle' });
+
+			return self.with_sessions_released('reattach', (done) => self.reattach(done),
+				(err) => err
+					? cb(err)
+					: cb(null, { resetting: false, action: 'radio_cycle', note: self.reset_strands }));
+		}
+
 		// also the way out when MBIM or its passthrough is what hangs: the
 		// AT port is opened for the one write if it is not open yet
 		// (modem_common.at_reset)

@@ -817,6 +817,22 @@ const SERVICE_NAMES = {
 	'6427015f-579d-48f5-8c54-f43ed1e76f83': 'qdu',
 	'8d8b9eba-37be-449b-8f1e-61cb034a702e': 'ms_voice_extensions',
 	'3e1e92cf-c53d-4f14-85d0-a86ad9e12245': 'google',
+	// libmbim 1.32.0 mbim-uuid.c
+	'0ed374cb-f835-4474-bc11-3b3fd76f5641': 'intel_firmware_update',
+	'fdc22af2-f441-4d46-af8d-259fcdde4635': 'intel_thermal_rf',
+	'f85d46ef-ab26-4081-9868-4d183c0a3aec': 'intel_mutual_authentication',
+	'4ada4962-b988-46c3-87a7-97f20f994abb': 'intel_tools',
+	// libmbim master, "Since 1.34" (mbim-uuid.c uuid_intel_at_tunnel)
+	'da138c64-6515-4893-92b2-a1e1ca7c81ca': 'intel_at_tunnel',
+	// B. Mork's mbim.pl (from Telit's xN930 MBIM spec) and Wireshark
+	// packet-mbim.c; no libmbim release names them
+	'59a7f323-fe5a-4301-b185-b8ea9e6167b7': 'intel_trace',
+	'2b6d8c5a-0ca9-418f-8aac-1a9dc8e32866': 'intel_nrtc',
+	'fa142322-166b-4fd9-89f0-99be90ae8e3d': 'intel_usb_profile',
+	// MS Basic Connect Extensions as Microsoft's documentation still prints
+	// it, one byte off; libmbim dropped it in 531ee22 (2018), firmware written
+	// from the documentation lists it beside the real one (FM350-GL)
+	'3d01dcc5-fef5-4d05-9d3a-bef7058e9aaf': 'ms_basic_connect_ext_doc',
 };
 
 // The reverse: a service as a user names it — one of the names above, or a

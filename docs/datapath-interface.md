@@ -12,6 +12,7 @@ it, not special cases beside it.
 | `rmnet` | qmi | QMAP through the kernel rmnet driver (qmi_wwan `pass_through`) |
 | `qmimux` | qmi | QMAP through qmi_wwan's own `add_mux` |
 | `vlan` | mbim | cdc_mbim sessions as 802.1q sub-devices |
+| `wwan` | mbim | mtk_t7xx sessions as wwan-framework links under the modem's wwan device (link id = session id); its netdevs refuse VLANs |
 | `raw_ip` | all | no multiplexing — the plain raw-IP parent (not an implementation) |
 | `ethernet` | qmi | no multiplexing — the parent keeps the kernel's 802.3 framing (raw_ip off), ARP stays on (the function is an L2 bridge into the GGSN segment; the gateway resolves via proxy-ARP); for QMI stacks without a WDA service (not an implementation) |
 | `untagged` | mbim | no multiplexing — MBIM session 0 rides the cdc_mbim parent without an 802.1q tag (not raw_ip: there is no raw-IP knob on cdc_mbim; not an implementation) |
@@ -37,6 +38,7 @@ flowchart LR
     ETH["ethernet"]
     RIP["raw_ip"]
     VL["vlan"]
+    WW["wwan"]
     UT["untagged"]
     NSS["rmnet_nss / rmnet_nss_mhi<br/><small>add-ons</small>"]
   end
@@ -46,13 +48,14 @@ flowchart LR
   Q --> RIP
   Q --> NSS
   M --> VL
+  M --> WW
   M --> UT
   M --> NSS
   N --> RIP
   N --> ETH
 ```
 
-`vlan` serves only MBIM and the QMAP datapaths only QMI — that is the `proto`
+`vlan` and `wwan` serve only MBIM and the QMAP datapaths only QMI — that is the `proto`
 field, and it is **enforced**, not advisory: rmnet's QMAP framing on a cdc_mbim
 session cannot carry traffic however firmly it was named.
 
@@ -103,7 +106,26 @@ flowchart TD
     D1["cdc_mbim → wwan0<br/><small>raw-IP trunk</small>"]
     D1 --> D2["wwan0.1<br/><small>SessionId 1</small>"]
   end
+  subgraph W["MBIM · wwan — sessions as wwan-framework links"]
+    W0["wwan device wwan0<br/><small>mtk_t7xx</small>"]
+    W0 --> W1["wwan1<br/><small>default link, session 0</small>"]
+    W0 --> W2["wwand0<br/><small>linkid 1</small>"]
+    W0 --> W3["wwims<br/><small>linkid 2</small>"]
+  end
 ```
+
+`wwan` draws differently on purpose: its session links are **siblings** under
+one wwan device, not children of the parent netdev. Nothing is stacked, so there
+is no `iflink` to find them by and no trunk MTU to raise. The kernel names each
+link's id and parent device (`wwand_io` `wwan_info`, RTM_GETLINK), and that is
+what the datapath goes by: id 0 is the default link and the parent, an id is
+created only when no link holds it, and the shared prune removes only links
+carrying the `ifalias` `wwand` that `wwan` sets on what it creates. Served for
+`mtk_t7xx` only, whose netdevs are `ARPHRD_NONE` and VLAN-challenged — why `vlan`
+cannot serve them (`net/8021q/vlan.c:133-136`, `t7xx_netdev.c:235,251`, Linux
+6.18.55). `mhi_wwan_mbim` (`ARPHRD_RAWIP`, `mhi_wwan_mbim.c:599`) offsets the
+session by a per-controller base (`mhi_wwan_mbim.c:98-105,567`), so its link id
+is not always the session id; not modelled yet.
 
 ```mermaid
 flowchart TD

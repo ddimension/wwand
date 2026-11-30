@@ -559,6 +559,172 @@ export function ussd_set(mc, action, dcs, payload, cb)
 		cb(err ?? null, err ? null : ussd_decode(resp)), { timeout: 100000 });
 };
 
+// --- MBIM Auth: the card's AKA run by the modem --------------------------------
+//
+// The modem sends the AUTHENTICATE to the USIM itself and answers with RES,
+// IK and CK, so a host gets an AKA without a logical channel of its own —
+// the route for a modem whose APDU transport cannot open one.
+//
+// Verified against libmbim 1.32.0:
+//   UUID  src/libmbim-glib/mbim-uuid.c uuid_auth -> 1d2b5ff7-0aa1-48b2-aa52-50f15767174e
+//   CID   src/libmbim-glib/mbim-cid.h MBIM_CID_AUTH_AKA = 1, _AKAP = 2
+//   Body  data/mbim-service-auth.json: a QUERY. "Aka" query = Rand[16],
+//         Autn[16]; "Akap" adds NetworkName (string, offset + length);
+//         response = Res[16], ResLen (guint32), IntegratingKey[16],
+//         CipheringKey[16], Auts[14]
+//   Status src/libmbim-glib/mbim-errors.h: AUTH_INCORRECT_AUTN = 35,
+//         AUTH_SYNC_FAILURE = 36 (the AUTS rides the answer), AUTH_AMF_NOT_SET = 37
+export const AUTH_SERVICE = '1d2b5ff7-0aa1-48b2-aa52-50f15767174e';
+export const AUTH_CID_AKA = 1;
+export const AUTH_CID_AKAP = 2;
+const AUTH_STATUS = { '35': 'mac', '36': 'sync', '37': 'amf' };
+const AUTH_RESPONSE_LEN = 16 + 4 + 16 + 16 + 14;
+
+// rand/autn binary (16 bytes each); network_name only for AKAP (AKA')
+export function auth_request(rand, autn, network_name)
+{
+	let info = rand + autn;
+
+	if (network_name == null)
+		return info;
+
+	let s = mbim.utf16le_encode(network_name);
+
+	// the string's data follows the 40-byte fixed part; an empty one is (0, 0)
+	return info + struct.pack('<II', length(s) ? 40 : 0, length(s)) + pad4(s);
+};
+
+// the answer as hex, in the shape wwand-ims's USIM path returns (ue/aka.uc
+// parse_authenticate): { res, ck, ik } on success, { sync: true, auts } on a
+// sequence failure; null for a buffer too short to be one
+export function auth_response(resp, sync)
+{
+	if (length(resp ?? '') < AUTH_RESPONSE_LEN)
+		return null;
+
+	// AN ALL-ZERO AUTS IS NO RESYNC. A real one is SQN_MS xor AK || MAC-S
+	// (TS 33.102 6.3.3); a Fibocom FM350-GL (81600.0000.00.29.23.06_GC)
+	// answers a challenge with a made-up AUTN — which the card refuses at the
+	// MAC check, before any sequence number — with status 36 and fourteen
+	// zero bytes (HW-observed on the J3455 box, 2026-11-30). Passed on, an IMS
+	// client would answer the network with a resync that cannot verify.
+	if (sync) {
+		let auts = substr(resp, 52, 14);
+
+		return (auts == '\0\0\0\0\0\0\0\0\0\0\0\0\0\0')
+			? { error: 'no_auts' }
+			: { sync: true, auts: hexmod.bin_to_hex(auts) };
+	}
+
+	let res_len = struct.unpack('<I', substr(resp, 16, 4))[0];
+
+	// RES is 4..16 bytes (TS 33.102 6.3.2); anything else is no answer
+	if (res_len < 4 || res_len > 16)
+		return null;
+
+	return {
+		res: hexmod.bin_to_hex(substr(resp, 0, res_len)),
+		ik:  hexmod.bin_to_hex(substr(resp, 20, 16)),
+		ck:  hexmod.bin_to_hex(substr(resp, 36, 16)),
+	};
+};
+
+// cb(err, result). A MAC or AMF failure is an answer about the challenge,
+// not about the channel: it comes back as { error: 'mac' | 'amf' } and does
+// not count against the control channel (no_recovery).
+export function auth_aka(mc, rand_hex, autn_hex, network_name, cb)
+{
+	let akap = (network_name != null);
+
+	mc.command_raw(AUTH_SERVICE, akap ? AUTH_CID_AKAP : AUTH_CID_AKA,
+		auth_request(hexmod.hex_to_bin(rand_hex), hexmod.hex_to_bin(autn_hex), network_name),
+		(err, resp) => {
+			if (err) {
+				let why = (err.status != null) ? AUTH_STATUS[sprintf('%d', err.status)] : null;
+
+				if (why == 'sync') {
+					let r = auth_response(err.info, true);
+
+					if (!r)
+						return cb({ error: 'short' });
+
+					return r.error ? cb(r) : cb(null, r);
+				}
+
+				return cb(why ? { error: why } : { error: err.error, status: err.status });
+			}
+
+			let r = auth_response(resp, false);
+
+			cb(r ? null : { error: 'short' }, r);
+		}, { cmd_type: mbim.CMD_QUERY, name: akap ? 'AKAP' : 'AKA',
+		     keep_info: true, no_recovery: true, timeout: 20000 });
+};
+
+// --- Intel USB Profile: the modem's USB composition, as text --------------------
+//
+// One command, CID 1, a SET: a u32 byte length and that many bytes of UTF-16LE
+// text out, the same shape back (Wireshark epan/dissectors/packet-mbim.c,
+// UUID_INTEL_USB_PROFILE / MBIM_CID_INTC_USBPROFILE, whose length variable is
+// `at_len` — an AT-like text command; the UUID from B. Mork's mbim.pl, taken
+// from Telit's xN930 MBIM command specification, an Intel XMM module). No
+// public source documents the commands themselves, so this is a channel, not
+// a schema: the text goes out as given and the answer comes back as text.
+// Listed by a Fibocom FM350-GL with CID 1 (DEVICE_SERVICES, 2026-11-30).
+export const USB_PROFILE_SERVICE = 'fa142322-166b-4fd9-89f0-99be90ae8e3d';
+export const USB_PROFILE_CID = 1;
+
+export function usb_profile_request(text)
+{
+	let s = mbim.utf16le_encode(text ?? '');
+
+	return struct.pack('<I', length(s)) + s;
+};
+
+// the answer's text, or null for a buffer whose length does not fit it
+export function usb_profile_response(resp)
+{
+	if (length(resp ?? '') < 4)
+		return null;
+
+	let n = struct.unpack('<I', substr(resp, 0, 4))[0];
+
+	if (n > length(resp) - 4 || n % 2)
+		return null;
+
+	return mbim.utf16le_decode(substr(resp, 4, n));
+};
+
+// cb(err, text). A refusal is the modem's answer about the command, not about
+// the channel: no_recovery.
+export function usb_profile(mc, text, cb)
+{
+	mc.command_raw(USB_PROFILE_SERVICE, USB_PROFILE_CID, usb_profile_request(text), (err, resp) => {
+		if (err)
+			return cb(err);
+
+		let r = usb_profile_response(resp);
+
+		cb((r == null) ? { error: 'short' } : null, r);
+	}, { name: 'USBPROFILE', no_recovery: true, timeout: 10000 });
+};
+
+// --- MS Host Shutdown: the host is about to power down -------------------------
+//
+// libmbim 1.32.0: uuid_ms_host_shutdown 883b7c26-985f-43fa-9804-27d7fb80959c,
+// MBIM_CID_MS_HOST_SHUTDOWN_NOTIFY = 1, a SET with an empty body
+// (data/mbim-service-ms-host-shutdown.json). Microsoft's purpose for it is
+// that the modem gets the chance to finish its own writes before the power
+// goes — the clean shutdown a router reboot otherwise never gives it.
+export const HOST_SHUTDOWN_SERVICE = '883b7c26-985f-43fa-9804-27d7fb80959c';
+export const HOST_SHUTDOWN_CID_NOTIFY = 1;
+
+export function host_shutdown(mc, cb)
+{
+	mc.command_raw(HOST_SHUTDOWN_SERVICE, HOST_SHUTDOWN_CID_NOTIFY, '', (err) => cb(err ?? null),
+		{ name: 'NOTIFY', no_recovery: true, timeout: 3000 });
+};
+
 // how many neighbour cells to ask the modem for (BASE_STATIONS_INFO caps)
 const MAX_CELLS = 16;
 

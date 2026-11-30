@@ -141,6 +141,13 @@ export function publish(conn, daemon, log)
 				daemon.modem_reset(req.args.modem, ok_reply(reply))),
 		},
 
+		// the router is powering down (files/wwand.init shutdown): tell the
+		// modems that can hear it. Not for a restart — see hwops.host_shutdown
+		host_shutdown: {
+			args: { ubus_rpc_session: '' },
+			call: (req) => defer(req, (reply) => daemon.host_shutdown(ok_reply(reply))),
+		},
+
 		// manual PIN release: enter the PIN once past the low-retry safety block
 		// (security relevant — write ACL). `pin` optional (overrides the config).
 		modem_sim_puk: {
@@ -312,6 +319,23 @@ export function publish(conn, daemon, log)
 			call: (req) => defer(req, (reply) =>
 				daemon.modem_plugin(req.args.modem, req.args.plugin, req.args.op || 'status',
 					{}, ok_reply(reply), true)),
+		},
+
+		// a text command over the modem's Intel USB Profile service
+		// (hwops.modem_usb_profile). Root only: it can change the modem's USB
+		// composition
+		modem_usb_profile: {
+			args: { modem: '', command: '', ubus_rpc_session: '' },
+			call: (req) => defer(req, (reply) =>
+				daemon.modem_usb_profile(req.args.modem, req.args.command, ok_reply(reply))),
+		},
+
+		// the card's AKA run by the modem (simops.modem_sim_auth). Root only,
+		// like the APDU channel below: the answer carries the session keys
+		modem_sim_auth: {
+			args: { modem: '', type: '', rand: '', autn: '', network_name: '', ubus_rpc_session: '' },
+			call: (req) => defer(req, (reply) =>
+				daemon.modem_sim_auth(req.args.modem, req.args, ok_reply(reply))),
 		},
 
 		// raw APDU access (write ACL — security relevant)

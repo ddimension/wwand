@@ -139,8 +139,30 @@ reload_service() {
 #
 # Reported by liaohongxing (ddimension/wwand#36), whose diagnosis was right;
 # the two corrections above are to the proposed remedy, not to the finding.
+# The modem is told LAST, once its sessions are down: MS Host Shutdown (MBIM)
+# lets it finish its own writes before the power goes, which a reboot otherwise
+# never gives it. Given what is left of procd's 15 s, at most 2 s, and skipped
+# when less than 1 s is left (the daemon answers after 1.5 s at the latest,
+# hwops.host_shutdown); a modem without the service is simply not asked.
+_host_shutdown() {
+	local left=$(( 14 - $(_elapsed) ))
+
+	[ "$left" -gt 2 ] && left=2
+	[ "$left" -ge 1 ] || return 0
+
+	ubus -t "$left" call wwand host_shutdown >/dev/null 2>&1
+}
+
+# seconds since this hook began — ONE deadline for all of it, because procd
+# kills the script at 15 s (rcS.c:164) and the steps before the notification
+# (a status call per interface, the ifdowns) take what they take
+_elapsed() {
+	echo $(( $(cut -d. -f1 /proc/uptime) - _t0 ))
+}
+
 shutdown() {
 	local iface ifaces devs dev n still
+	_t0=$(cut -d. -f1 /proc/uptime)
 
 	# `[a-zA-Z0-9_]`, not `[^.]`: an ANONYMOUS `config interface` prints as
 	# `network.@interface[1].proto='wwand'`, and `ifdown '@interface[1]'` looks
@@ -161,7 +183,7 @@ shutdown() {
 		ifaces="$ifaces $iface"
 	done
 
-	[ -n "$ifaces" ] || return 0
+	[ -n "$ifaces" ] || { _host_shutdown; return 0; }
 
 	# WAIT ON THE KERNEL, because netifd will not tell us. The obvious probe —
 	# poll the interface status until the addresses are gone — cannot work:
@@ -177,15 +199,16 @@ shutdown() {
 	# device goes away outright, which reads the same to `ip`. Either is the
 	# signal, and both mean the prefix this hook is about has been withdrawn.
 	#
-	# Bounded at 10 s: procd allows each shutdown script 15 s before killing it
-	# (procd 2026.06.17~60fdbf00, rcS.c:164 — `run_timeout = 15000` for `stop`
-	# and `shutdown`). Proceeding beats being killed halfway through the sweep.
+	# Bounded at 9 s from the start of this hook (_elapsed): procd allows each
+	# shutdown script 15 s before killing it (procd 2026.06.17~60fdbf00,
+	# rcS.c:164 — `run_timeout = 15000` for `stop` and `shutdown`), and the
+	# modem's notification needs its 2 s after this. Proceeding beats being
+	# killed halfway through the sweep.
 	# proto_wwand_teardown can sit in `ubus -t 30 call wwand context_down` for
 	# far longer than that (files/wwand-proto.sh), so this is a bound, not a
 	# guarantee — and a bounded wait is still the difference between odhcpd
 	# usually hearing about the withdrawal and never hearing about it.
-	n=0
-	while [ $n -lt 10 ]; do
+	while [ "$(_elapsed)" -lt 9 ]; do
 		still=
 		for dev in $devs; do
 			ip -6 addr show dev "$dev" scope global 2>/dev/null | \
@@ -194,12 +217,14 @@ shutdown() {
 
 		[ -n "$still" ] || break
 
-		n=$((n + 1))
 		sleep 1
 	done
 
 	# ...and one second for odhcpd to notice and put the zero-lifetime RA on
 	# the wire before the next K-link stops it. /etc/init.d/network waits the
-	# same second after its own `ifdown -a`.
-	sleep 1
+	# same second after its own `ifdown -a`. Skipped when it would eat the
+	# modem's notification below.
+	[ "$(_elapsed)" -lt 11 ] && sleep 1
+
+	_host_shutdown
 }

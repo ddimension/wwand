@@ -2668,6 +2668,52 @@ assert_ready_state_reinit(false, 'ready-state reinit/stuck');
 	ok(length(writes) == 1 && index(writes[0], 'AT+CFUN=1,1') == 0, 'hung mbim: AT+CFUN=1,1 written');
 }
 
+// A MODEM A FIRMWARE RESET WOULD STRAND (hwops.firmware_reset_strands: an
+// FM350-GL on mtk_t7xx without ACPI _RST, lost until a power cycle after
+// AT+CFUN=1,1 — J3455 box, 2026-11-30) gets a radio cycle, never the reset
+{
+	let writes = [];
+	let tr = { write: (d) => push(writes, d ?? ''), on_data: (cb) => null,
+	           close: () => null, drain: () => null };
+	let m11 = modem_mbim.create({
+		id: 't7xx', device: '/dev/mock11', config: { tty: '/dev/ttyUSB2' },
+		timing: { settle: 1, reg_timeout: 500, backoff_min: 1, backoff_max: 5, at_drain: 1 },
+		at: { fx: fakefx.create(), open_transport: () => tr },
+		recovery: { fx: fakefx.create(), state_dir: '/state' },
+		deps: { log: () => null, on_event: () => null },
+		reset_strands: 'mtk_t7xx on PCI 0000:04:00.0 has no ACPI _RST',
+	});
+	let res = null, reattached = 0, released = 0;
+
+	m11.mbim = null;   // the case that would have gone out over AT above
+	m11.reattach = (cb) => { reattached++; cb(null, { ok: true, action: 'reattach' }); };
+	m11.with_sessions_released = (why, fn, cb) => { released++; fn((e, r) => cb(e, r, [], [])); };
+	m11.reset((e, r) => { res = e ?? r; });
+
+	eq([ reattached, released ], [ 1, 1 ], 'strands: the radio is cycled, sessions released around it');
+	eq(writes, [], 'strands: no AT+CFUN=1,1 is written');
+	eq([ res?.action, res?.resetting ], [ 'radio_cycle', false ], 'strands: ...and the answer says so');
+	ok(index(res?.note ?? '', 'ACPI _RST') >= 0, 'strands: ...with the reason');
+
+	m11.reattach = (cb) => cb({ error: 'mbim' });
+	m11.reset((e, r) => { res = e ?? r; });
+	eq(res, { error: 'mbim' }, 'strands: a radio cycle that fails is reported, not escalated to a reset');
+	eq(writes, [], 'strands: ...still no AT reset');
+
+	// a cycle already running: none started, and none claimed
+	reattached = 0;
+	m11.reattach = (cb) => { reattached++; cb(null, {}); };
+	m11._reattaching = true;
+	m11.reset((e, r) => { res = e ?? r; });
+	eq([ reattached, res?.action, res?.busy ], [ 0, 'none', true ],
+		'strands: a reset during a running cycle starts none and says so');
+	m11._reattaching = false;
+
+	m11.lowpower_parked = true;
+	m11.reset((e, r) => { res = e ?? r; });
+	eq([ reattached, res?.action ], [ 0, 'none' ], 'strands: a parked radio is not switched on by a reset');
+}
+
 // NITZ over the MS Voice Extensions service (libmbim 1.32.0
 // data/mbim-service-ms-voice-extensions.json): nine guint32, the zone signed
 // in practice although declared unsigned

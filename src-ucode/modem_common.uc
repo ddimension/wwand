@@ -1036,6 +1036,14 @@ export function scaffolding(self, o)
 			if (self._zero_rx_gen != gen)
 				return;
 
+			// a modem a firmware reset strands (hwops.firmware_reset_strands)
+			// got a radio cycle, or a refusal: it stays on the bus either way,
+			// and a board repower would reboot its firmware all the same
+			if (self.reset_strands) {
+				self._zero_rx_resetting = false;
+				return;
+			}
+
 			if (err) {
 				self._zero_rx_resetting = false;
 

@@ -1453,6 +1453,9 @@ export function create(opts)
 			_ppp_since: prev?._ppp_since,
 			// ...and the same for the wait on a control device's netdev
 			_netdev_since: prev?._netdev_since,
+			// the bus as read while the device was there: a rebuild of a
+			// waiting modem happens while its sysfs may be gone
+			bus: prev?.bus,
 		};
 	};
 
@@ -1606,7 +1609,7 @@ export function create(opts)
 	// whether anything started it.
 	//
 	// COMPARED HERE rather than trusted from the event. modem_mbim filters its
-	// own emit on a change (modem_mbim.uc:1092-1101) while the shared reapply
+	// own emit on a change (modem_mbim.uc:1095-1104) while the shared reapply
 	// tail emits on every re-read (modem_common.uc:901-907); one comparison, in
 	// the place that acts on it, cannot disagree with itself.
 	let modem_sim_refresh = (modem, data) => {
@@ -3251,6 +3254,21 @@ export function create(opts)
 			// Together that is the device WE created and nothing else. Layout
 			// verified on the GL-X3000/RM520N, 2026-09-20.
 			let ours = () => {
+				// a wwan-framework modem's session link is no VLAN and not
+				// stacked: it is a link of its own on the same wwan device. Ours
+				// when the KERNEL calls it a session (link id > 0) on this
+				// modem's device and it carries the marker the `wwan` datapath
+				// sets — an operator's own `type wwan` link carries none
+				// (netlink.uc WWAN_OWNER)
+				let wdev = nlmod.wwan_parentdev(fx, entry.netdev);
+
+				if (wdev) {
+					let wi = fx.wwan_info ? fx.wwan_info(want) : null;
+
+					return wi?.parentdev == wdev && wi.link_id > 0 &&
+					       trim(fx.read(sprintf('/sys/class/net/%s/ifalias', want)) ?? '') == nlmod.WWAN_OWNER;
+				}
+
 				if (!fx.exists(sprintf('/sys/class/net/%s/lower_%s', want, entry.netdev)))
 					return false;
 
@@ -3630,6 +3648,11 @@ export function create(opts)
 		// one that killed the modem hit while it sat idle in SIM_BLOCKED.
 		nlmod.pin_runtime_pm(nlmod.default_fx((level, msg) => log(level, msg)), device);
 
+		// the bus decides whether a firmware reset may be taken at all
+		// (hwops.firmware_reset_strands) — read now, while the device is present
+		if (deps.bus_of)
+			entry.bus = deps.bus_of(device) ?? entry.bus;
+
 		entry.protocol = proto;
 
 		// pin the discovery-resolved tty so AT-driven backends (NCM) and the AT
@@ -3853,7 +3876,10 @@ export function create(opts)
 			                      fx: deps.datapath_fx };
 
 		entry.modem = be.modem.create({ ...common, datapath: datapath,
-		                                known_ident: entry._ident ?? null });
+		                                known_ident: entry._ident ?? null,
+		                                // why a firmware reset would strand this
+		                                // modem, or null (hwops.firmware_reset_strands)
+		                                reset_strands: hwops.firmware_reset_strands(entry.bus) });
 
 		// A MODEM THAT LEAVES QMAP AT RUNTIME IS RESET ONCE, early in its init.
 		// Coming from a muxed config, an RG650E answered no raw-IP dial at all
@@ -5441,6 +5467,9 @@ export function create(opts)
 				euicc: (entry._euicc_for === entry.modem) ? (entry.euicc ?? null) : null,
 				msisdn: entry.modem?.info?.msisdn,
 				usb: entry.modem?.info?.usb,
+				// discovery.attachment, read at bind: { bus: 'usb', path } or
+				// { bus: 'pci', bdf, driver, reset_method }
+				bus: entry.bus ?? null,
 				identity_mismatch: entry.modem?.identity_mismatch,   // {expected,found} if the pinned IMEI didn't match
 				at_tty: entry.modem?.at_tty,
 				// at2 released for external tools

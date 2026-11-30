@@ -650,6 +650,72 @@ uloop.run();
 		'path_of_device: null -> null');
 })();
 
+// --- attachment: which bus the control device hangs on ----------------------
+// The FM350-GL on the J3455 box (2026-11-30): mtk_t7xx, reset_method `bus`
+// only. A USB modem sits below its xHCI controller, a PCI device too — the
+// walk from the device upward must meet the USB device first.
+(function() {
+	const T7 = '/sys/devices/pci0000:00/0000:00:13.3/0000:04:00.0/wwan/wwan0';
+	const USB = '/sys/devices/pci0000:00/0000:00:15.0/usb1/1-3/1-3:1.4';
+	let rm = 'bus';
+
+	let fx = {
+		readlink: (p) => ({
+			'/sys/class/usbmisc/cdc-wdm0/device': '../../../1-3:1.4',
+			'/sys/devices/pci0000:00/0000:00:13.3/0000:04:00.0/driver': '../../../../bus/pci/drivers/mtk_t7xx',
+		})[p],
+		realpath: (p) => ({
+			'/sys/class/usbmisc/cdc-wdm0/device': USB,
+			'/sys/class/wwan/wwan0mbim0/device': T7,
+		})[p],
+		read: (p) => (p == '/sys/devices/pci0000:00/0000:00:13.3/0000:04:00.0/reset_method') ? rm + '\n' : null,
+		glob: (p) => [], lsdir: (p) => null, access: (p) => false,
+	};
+
+	eq(discovery.attachment('/dev/wwan0mbim0', fx),
+		{ bus: 'pci', bdf: '0000:04:00.0', driver: 'mtk_t7xx', reset_method: [ 'bus' ] },
+		'attachment: a PCIe modem names its endpoint, driver and reset methods');
+	eq(discovery.attachment('/dev/cdc-wdm0', fx), { bus: 'usb', path: '1-3' },
+		'attachment: a USB modem is USB, not its xHCI controller');
+	rm = 'acpi bus';
+	eq(discovery.attachment('/dev/wwan0mbim0', fx)?.reset_method, [ 'acpi', 'bus' ],
+		'attachment: an ACPI _RST shows as `acpi`');
+	eq(discovery.attachment('/dev/wwan9at0', fx), null, 'attachment: an unknown node -> null');
+})();
+
+// --- a wwan device with session links: the parent is the DEFAULT link -------
+// The `wwan` datapath adds links under the same wwan device and gives them the
+// stable names. The default link is the one registered at probe — the lowest
+// ifindex — whatever the names sort to.
+(function() {
+	const DEV = '/sys/devices/pci0000:00/0000:00:13.3/0000:04:00.0/wwan/wwan0';
+	let fx = {
+		readlink: (p) => null,
+		realpath: (p) => ({
+			'/sys/class/wwan/wwan0mbim0/device': DEV,
+			'/sys/class/net/wwan1/device': DEV,
+			'/sys/class/net/wwand0/device': DEV,
+			'/sys/class/net/wwims/device': DEV,
+		})[p],
+		read: (p) => ({
+			'/sys/class/net/wwan1/ifindex': "3\n",
+			'/sys/class/net/wwand0/ifindex': "6\n",
+			'/sys/class/net/wwims/ifindex': "7\n",
+		})[p],
+		glob: (p) => (p == '/sys/class/net/*')
+			? [ '/sys/class/net/wwand0', '/sys/class/net/wwims', '/sys/class/net/wwan1' ] : [],
+		lsdir: (p) => null, access: (p) => false,
+	};
+
+	eq(discovery.netdev_for_device('/dev/wwan0mbim0', fx), 'wwan1',
+		'wwan links: without the helper, the lowest ifindex, not the first name');
+
+	// with it, the kernel's own answer: link id 0, whatever the ifindex says
+	fx.wwan_info = (n) => ({ wwan1: { link_id: 2 }, wwand0: { link_id: 0 }, wwims: { link_id: 1 } })[n];
+	eq(discovery.netdev_for_device('/dev/wwan0mbim0', fx), 'wwand0',
+		'wwan links: link id 0 is the default link');
+})();
+
 // --- wwan framework (PCIe/MHI) control-device discovery ----------------------
 // MHI/PCIe modems expose QMI/MBIM over /dev/wwanXqmiN|mbimN (kernel wwan class),
 // not a cdc-wdm node; the AT port is found separately. list_present enumerates

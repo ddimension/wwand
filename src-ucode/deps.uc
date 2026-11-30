@@ -1026,6 +1026,8 @@ export function create(o)
 		},
 
 		set_clock: set_clock,
+		// the bus a control device hangs on (discovery.attachment)
+		bus_of: (device) => discovery.attachment(device),
 		resolve_netdev: discovery.resolve_netdev,
 		resolve_protocol: discovery.protocol_of,
 		// how this modem is controlled (qmi/mbim/ncm/ppp), incl. NCM (no cdc-wdm)

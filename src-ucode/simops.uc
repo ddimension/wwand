@@ -492,6 +492,38 @@ export function install(self, o)
 		}
 	};
 
+	// The card's AKA, run by the MODEM rather than over an APDU channel of our
+	// own: params { type: 'aka' | 'akap', rand, autn (32 hex digits each),
+	// network_name (AKAP only) }. Answers { res, ck, ik } or { sync: true,
+	// auts } in hex — the shape of wwand-ims's USIM path — or { error: 'mac' |
+	// 'amf' } for a challenge the card refused. MBIM only for now (its Auth
+	// service); every other backend answers unsupported_on_backend. The keys
+	// it returns are secrets: nothing here logs them.
+	self.modem_sim_auth = function(ref, params, cb) {
+		let entry = check_modem(ref, cb);
+
+		if (!entry)
+			return;
+
+		let kind = params?.type || 'aka';
+		let hex32 = (v) => type(v) == 'string' && match(v, /^[0-9a-fA-F]{32}$/);
+
+		if (kind != 'aka' && kind != 'akap')
+			return cb({ error: 'invalid_type', type: kind });
+
+		if (!hex32(params?.rand) || !hex32(params?.autn))
+			return cb({ error: 'invalid_challenge', detail: 'rand and autn are 16 bytes each, as 32 hex digits' });
+
+		if (kind == 'akap' && !length(params?.network_name ?? ''))
+			return cb({ error: 'invalid_network_name', detail: "AKA' needs the access network's name" });
+
+		if (type(entry.modem?.sim_auth) != 'function')
+			return cb({ error: 'unsupported_on_backend' });
+
+		entry.modem.sim_auth(lc(params.rand), lc(params.autn),
+			(kind == 'akap') ? params.network_name : null, cb);
+	};
+
 	// SMS list/read/delete. `storage` 'SM' (SIM) or 'ME' (modem). Backend-neutral
 	// (sms.uc dispatches QMI-WMS / MBIM / AT); unsupported_on_backend when none.
 	self.modem_sms_list = function(ref, storage, cb) {

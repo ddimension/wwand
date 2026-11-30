@@ -98,4 +98,16 @@ ps.switch_protocol({ info: { model: 'RG650E' }, log_fn: (l,m)=>null }, 'mbim',
 	(err) => push(results, err));
 eq(results[0].error, 'no_at_port', 'error: no AT port');
 
+// a modem a firmware reset would strand (hwops.firmware_reset_strands): every
+// recipe ends in AT+CFUN=1,1, so the switch is refused before ANY command —
+// changing the mode and leaving the reset out would leave it half-switched
+results = [];
+let sent = [];
+ps.switch_protocol({ info: { model: 'RG650E' }, log_fn: (l, m) => null,
+                     reset_strands: 'mtk_t7xx on PCI 0000:04:00.0 has no ACPI _RST',
+                     at: { send: (c, cb) => { push(sent, c); cb(null, { lines: [] }); } } },
+	'mbim', (err) => push(results, err));
+eq(results[0]?.error, 'unsafe_reset', 'strands: the protocol switch is refused');
+eq(sent, [], 'strands: ...before any AT command is sent');
+
 done('test_protoswitch');

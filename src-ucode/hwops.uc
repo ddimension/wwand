@@ -9,6 +9,45 @@
 import * as uloop from 'uloop';
 import * as carrier from 'wwand.carrier_config';
 
+// HOW A MODEM COMES BACK FROM ITS OWN REBOOT DEPENDS ON ITS BUS.
+//
+// A USB modem leaves the bus and enumerates again by itself; nothing to do.
+// A PCIe modem never leaves the bus, so its kernel driver has to notice the
+// reboot and bring the function back — and mtk_t7xx (Fibocom FM350-GL) does
+// that through ACPI, its FLDR path calling `_RST` and its PLDR path
+// `MRST._RST` (t7xx_modem_ops.c:195-210, 6.18.55), which a desktop board with
+// an M.2 adapter may not have. There the driver logs "_RST method not found"
+// and stays in t7xx_mode `reset` for good, every MBIM write failing with
+// ENODEV (HW-seen after AT+CFUN=1,1). Any reboot of the modem takes that
+// path — it raises the RGU interrupt, whose handler calls the ACPI reset
+// (t7xx_rgu_isr_thread -> t7xx_reset_device_via_pmic, t7xx_modem_ops.c:220-237,
+// 6.18.55) — so a reset-line pulse ends the same way.
+//
+// NOTHING IN SOFTWARE BRINGS IT BACK RELIABLY. A PCI remove + rescan worked in
+// two of six measured tries (a single one at 60 s after the reboot; one at
+// 108 s after an earlier one at 10 s) and failed at 8+50 s, 71+113 s, 170 s and
+// 176 s with "read poll timeout -110" or the driver stuck in `reset`; a bus
+// reset and a driver rebind failed too, and the modem was lost until the box
+// was power-cycled (ASRock J3455M, FM350-GL 81600.0000.00.29.23.06_GC,
+// 2026-11-30). So the reboot is AVOIDED rather than repaired: such a modem's
+// backend answers a reset with a radio cycle (modem_mbim.uc self.reset), and
+// no reset line is pulsed for it.
+//
+// No `acpi` in reset_method means the PCI core found no device `_RST`; it
+// cannot show `MRST._RST`. The check stays on the safe side of that: a board
+// whose PLDR path would have worked loses only the full reset.
+//
+// Returns why a firmware reset would strand the modem, or null.
+export function firmware_reset_strands(bus)
+{
+	if (bus?.bus == 'pci' && bus.driver == 'mtk_t7xx' &&
+	    index(bus.reset_method ?? [], 'acpi') < 0)
+		return sprintf('mtk_t7xx on PCI %s has no ACPI _RST to bring the modem back from a firmware reset', bus.bdf ?? '?');
+
+	return null;
+};
+
+
 export function install(self, o)
 {
 	let log = o.log;
@@ -67,7 +106,11 @@ export function install(self, o)
 		let rg = entry.cfg?.reset_gpio ??
 			(board_gpio_ok() ? board?.profile?.reset_gpio : null);
 		let off = entry.cfg?.repower_time ? +entry.cfg.repower_time * 1000 : null;
-		let line = (rg && board) ? rg : null;
+		// NO LINE for a modem a firmware reset strands (firmware_reset_strands):
+		// a pulse reboots the firmware just as AT+CFUN=1,1 does, and the modem
+		// is lost until the box is power-cycled. Its backend answers the reset
+		// with a radio cycle instead, and a refused one stays refused.
+		let line = (rg && board && !firmware_reset_strands(entry.bus)) ? rg : null;
 
 		let pulse = (why) => {
 			log('warn', sprintf('modem %s: modem reset by GPIO %s pulse (%s)', ref, line, why));
@@ -121,10 +164,88 @@ export function install(self, o)
 					fallback_in: wait / 1000 });
 			}
 
-			cb(null, { ...res, action: 'backend' });
+			cb(null, { action: 'backend', ...res });
 		});
 	};
 
+
+	// The router is about to power down: tell every modem that has a way to
+	// hear it (MBIM MS Host Shutdown, modem_mbim.host_shutdown), all at once,
+	// and answer when they have or after `host_shutdown_ms` (default 1.5 s) —
+	// a shutdown must never wait on a modem that does not answer. Called by
+	// the init script's shutdown(), not by a stop: a wwand restart is not a
+	// power-down, and the modem should not be told it is.
+	// cb(null, { modems: { <ref>: { notified, error? } } })
+	self.host_shutdown = function(cb) {
+		let refs = filter(keys(self.modems ?? {}),
+			(r) => type(self.modems[r]?.modem?.host_shutdown) == 'function');
+		let out = {}, left = length(refs), done = false, timer = null;
+
+		let finish = () => {
+			if (done)
+				return;
+
+			done = true;
+			timer?.cancel?.();
+
+			for (let r in refs)
+				out[r] = out[r] ?? { notified: false, error: 'timeout' };
+
+			cb(null, { modems: out });
+		};
+
+		if (!left)
+			return finish();
+
+		let arm = o.timer ?? uloop.timer;
+
+		timer = arm(o.host_shutdown_ms ?? 1500, finish);
+
+		for (let r in refs) {
+			let ref = r;
+
+			self.modems[ref].modem.host_shutdown((err, res) => {
+				// after the bound the answer has gone out; a late one changes nothing
+				if (done)
+					return;
+
+				out[ref] = res ?? { notified: false, error: err?.error ?? 'failed' };
+
+				if (res?.notified)
+					log('notice', sprintf('modem %s: told the modem the host is shutting down', ref));
+
+				if (--left == 0)
+					finish();
+			});
+		}
+	};
+
+	// One text command over the modem's Intel USB Profile service: the USB
+	// composition of Intel-lineage modems (Fibocom FM350 and the XMM line).
+	// The commands are undocumented, so wwand passes the text through and
+	// returns the answer — and, because a command here can change what the
+	// modem presents on its next start, logs what was sent. Plain printable
+	// ASCII up to 256 characters: an AT-like command, nothing that could
+	// smuggle a control character into the modem's parser.
+	// cb(err, { response })
+	self.modem_usb_profile = function(ref, command, cb) {
+		let entry = check_modem(ref, cb);
+
+		if (!entry)
+			return;
+
+		if (type(command) != 'string' || !length(command) || length(command) > 256 ||
+		    match(command, /[^\x20-\x7e]/))
+			return cb({ error: 'invalid_command', detail: 'printable ASCII, 1 to 256 characters' });
+
+		if (type(entry.modem?.usb_profile) != 'function')
+			return cb({ error: 'unsupported_on_backend' });
+
+		log('notice', sprintf('modem %s: USB profile command %J', ref, command));
+
+		entry.modem.usb_profile(command, (err, text) =>
+			err ? cb(err) : cb(null, { response: text }));
+	};
 
 	// Carrier configuration (MBN) over QMI PDC: what the modem runs, what else
 	// it has, and selecting one. `op` = 'list' | 'get' | 'set' | 'auto'.

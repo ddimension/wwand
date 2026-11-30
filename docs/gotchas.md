@@ -116,6 +116,48 @@ the usbnet short form HW-seen on the RG650E. Guarded in `tests/test_datapath`
 
 ---
 
+### A PCIe modem comes back by itself after `AT+CFUN=1,1`, like a USB one
+**Not on every board.** A USB modem leaves the bus when it reboots and
+enumerates again. A PCIe modem stays on the bus, and its driver has to bring the
+function back. `mtk_t7xx` (Fibocom FM350-GL) does that with an ACPI reset,
+`_RST` or `MRST._RST`, and on a desktop board with an M.2 adapter that fails: the
+driver logs `_RST method not found`, `t7xx_mode` stays `reset`, the `/dev/wwan0*`
+nodes stay and every write fails with ENODEV. And "just rescan it" is not the
+cure it looks like: a PCI remove + rescan brought the modem back in two of six
+tries (once at 60 s after the reboot, once at 108 s after an earlier rescan at
+10 s) and failed at 8+50 s, 71+113 s, 170 s and 176 s — the driver stuck in
+`reset` or the probe ending in `read poll timeout -110`. A bus reset and a
+driver rebind failed as well. Each failure left the modem lost until the box
+was power-cycled. So wwand's own reset paths do not reboot such a modem's
+firmware; its reset is a radio cycle. Raw AT/QMI commands stay unfiltered.
+`reset_method` in sysfs narrows the case down: it lists `acpi` exactly when the
+device has `_RST`, the method the driver's FLDR path calls. It cannot show
+`MRST._RST`, the PLDR path's.
+
+*Evidence:* `drivers/net/wwan/t7xx/t7xx_modem_ops.c:195-210` (FLDR/PLDR through
+ACPI), `drivers/pci/pci-acpi.c:960-966` (`acpi` = `_RST` present), linux
+6.18.55; HW-measured on an ASRock J3455M with an FM350-GL
+(81600.0000.00.29.23.06_GC, `reset_method` = `bus`), 2026-11-30. Handled by
+`hwops.firmware_reset_strands` and `modem_mbim` `self.reset`; guarded in
+`tests/test_modem_mbim` ("strands: …") and `tests/test_daemon`.
+
+### MBIM sessions are 802.1q VLANs on the modem's netdev
+**Only on `cdc_mbim`.** There the driver maps the VLAN id to the session id
+(`drivers/net/usb/cdc_mbim.c`), and wwand's `vlan` datapath builds on that.
+`mtk_t7xx` (FM350-GL) registers its netdevs `ARPHRD_NONE` and
+`NETIF_F_VLAN_CHALLENGED`, and 8021q refuses them before it looks at any id:
+`8021q: VLANs not supported on device` (`mhi_wwan_mbim` is `ARPHRD_RAWIP`, refused
+by the same check). Its sessions are links of their own, created under the wwan
+DEVICE (`IFLA_PARENT_DEV_NAME` + `IFLA_WWAN_LINK_ID`) — the `wwan` datapath. Two
+more traps follow: the parent of such a modem is not "the netdev on the device"
+once session links exist (it is link id 0), and the link id is the slot —
+`t7xx` overwrites it when a second link takes an id in use.
+
+*Evidence:* `net/8021q/vlan.c:133-136`, `drivers/net/wwan/t7xx/t7xx_netdev.c:235,251`,
+`drivers/net/wwan/wwan_core.c:915-1000`, `t7xx_netdev.c:297-303`, linux 6.18.55; HW-seen on an FM350-GL,
+2026-11-30 (VLAN ids 1 and 2 refused; a `type wwan linkid 1` link created).
+Guarded in `tests/test_datapath` ("wwan: …").
+
 ### A client id is enough to tell QMI clients apart
 **Not on QRTR.** Over QMUX the client id is in every frame. Over QRTR there is
 no QMUX header: a service tells its clients apart by the SOURCE (node, port) of

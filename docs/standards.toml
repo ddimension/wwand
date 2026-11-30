@@ -181,6 +181,28 @@ code = "src-ucode/codec/mbim.uc, codec/mbim_schema/*.uc, {mbim_backend,mbim_clie
     review = "R4"
     result = "MS UICC Low Level Access only: request layouts and the APDU status (SW1 low byte) match; OPEN_CHANNEL's in-band Status (SELECT SW1 SW2) and Channel 0 = failed were not evaluated, so a refused select under an MBIM success read as a channel (fixed; Status 0 with a channel tolerated, lpac never reads it)"
     open = "MBIMEx v2/v3, base stations info and NITZ not checked against the Microsoft text yet; UICC open not HW-verified (no eUICC-capable MBIM modem)"
+  [[component.standard]]
+  name = "Intel USB Profile MBIM service (vendor, undocumented)"
+  basis = "Wireshark epan/dissectors/packet-mbim.c (MBIM_CID_INTC_USBPROFILE), B. Mork mbim.pl (Telit xN930 MBIM spec UUID table)"
+  sections = "CID 1 SET: u32 byte length + UTF-16LE text, the same back; commands not documented"
+    [[component.standard.review]]
+    review = "tbd"
+  [[component.standard]]
+  name = "MBIM Auth service (AKA, AKA') and Microsoft MS Host Shutdown"
+  basis = "libmbim 1.32"
+  sections = "Auth AKA/AKAP query and response layout, statuses 35-37; Host Shutdown NOTIFY"
+    [[component.standard.review]]
+    review = "tbd"
+
+[[component]]
+name = "Datapath: MBIM sessions as wwan-framework links"
+code = "src-ucode/netlink.uc (setup_wwan_links, wwan_parentdev, prune_mux_children), discovery.uc netdev_for_device, io/src/wwand-io.c (wwan_add)"
+  [[component.standard]]
+  name = "Linux wwan framework rtnetlink link (kind wwan)"
+  basis = "linux 6.18.55 drivers/net/wwan/wwan_core.c, drivers/net/wwan/t7xx/t7xx_netdev.c, include/uapi/linux/wwan.h"
+  sections = "IFLA_PARENT_DEV_NAME + IFLA_WWAN_LINK_ID on RTM_NEWLINK, default link 0, driver link-id limits"
+    [[component.standard.review]]
+    review = "tbd"
 
 [[component]]
 name = "QMI-over-MBIM passthrough"
