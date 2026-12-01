@@ -1697,6 +1697,114 @@ scenario('identity: fresh without an AT channel still asks DMS', (next) => {
 	}, { fresh: true });
 });
 
+// A CARD SERVED OVER A READER SESSION (deps.reader_card): the modem keeps
+// answering for its LOCAL card — UIM EF reads, the DMS cache and AT — while it
+// registers on the remote one (RG502Q + Pixel SAP, 2026-11-05). The published
+// identity must win for BOTH the IMSI and the ICCID, or the pair is the
+// reader's ICCID with the local card's IMSI.
+scenario('identity: a reader card wins over a local card that still answers', (next) => {
+	let asked = [], sent = [];
+	// EF_IMSI 262011234567890 (len 8, nibble-swapped, parity 9) and a local ICCID
+	let ef = { '28423': [ 0x08, 0x29, 0x26, 0x10, 0x21, 0x43, 0x65, 0x87, 0x09 ],
+	           '12258': [ 0x98, 0x94, 0x20, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0xf0 ] };
+	let m = { timing: T, config: {},
+		reader_card: { iccid: '8944500000000000001', imsi: '204083209110281' },
+		uim: { request: (name, args, cb) => uloop.timer(1, () =>
+			cb(null, { data: ef[sprintf('%d', args?.file?.file_id)] })) },
+		dms: { request: (name, args, cb) => {
+			push(asked, name);
+			uloop.timer(1, () => cb(null, { imsi: '262019999999999', iccid: '89490299999999999', msisdn: '+4915100000000' }));
+		} },
+		at: { send: (cmd, cb) => { push(sent, cmd); cb(null, { lines: [ '262018888888888' ] }); } } };
+
+	sim.read_identity(m, (id) => {
+		eq([ id.imsi, id.iccid ], [ '204083209110281', '8944500000000000001' ],
+			'identity-reader: the published IMSI and ICCID, a consistent pair');
+		eq(index(asked, 'GET_IMSI'), -1, 'identity-reader: the DMS IMSI cache is not asked');
+		eq(index(sent, 'AT+CIMI'), -1, 'identity-reader: nor AT+CIMI');
+		eq(id.msisdn, null, 'identity-reader: no MSISDN — the local card\'s would not belong to this pair');
+		next();
+	});
+});
+
+// a PARTIAL publication (the plugin knows the ICCID, not yet the IMSI): the
+// unknown field stays null, never the local card's
+scenario('identity: a reader card known only by its ICCID leaves the IMSI null', (next) => {
+	let ef = { '28423': [ 0x08, 0x29, 0x26, 0x10, 0x21, 0x43, 0x65, 0x87, 0x09 ] };
+	let m = { timing: T, config: {},
+		reader_card: { iccid: '8944500000000000001', imsi: null },
+		uim: { request: (name, args, cb) => uloop.timer(1, () =>
+			cb(null, { data: ef[sprintf('%d', args?.file?.file_id)] })) } };
+
+	sim.read_identity(m, (id) => {
+		eq([ id.imsi, id.iccid ], [ null, '8944500000000000001' ],
+			'identity-reader-partial: no local IMSI beside the reader ICCID');
+		next();
+	});
+});
+
+// ...and with nothing published the local card is read as before (the
+// fixture above is a real local card): the reader path changes nothing else
+scenario('identity: no reader card, the local card as before', (next) => {
+	let ef = { '28423': [ 0x08, 0x29, 0x26, 0x10, 0x21, 0x43, 0x65, 0x87, 0x09 ] };
+	let m = { timing: T, config: {},
+		uim: { request: (name, args, cb) => uloop.timer(1, () =>
+			cb(null, { data: ef[sprintf('%d', args?.file?.file_id)] })) } };
+
+	sim.read_identity(m, (id) => {
+		eq(id.imsi, '262011234567890', 'identity-local: the IMSI from EF_IMSI');
+		next();
+	});
+});
+
+// the unlock reports a card the plugin published when the modem's UIM has no
+// application of its own — and enters no PIN for it
+scenario('uim: a reader card with no local application unlocks as that card', (next) => {
+	let calls = [];
+	let m = { timing: T, config: { pincode: '1234' }, _gen: 1,
+		reader_card: { iccid: '8944500000000000001', imsi: null },
+		uim: mkclient({ GET_CARD_STATUS: { card_status: { cards: [] } } }, calls) };
+
+	sim.unlock(m, (err, st) => {
+		eq(err, null, 'unlock-reader: no error');
+		eq(st?.status, 'ok (remote reader card)', 'unlock-reader: the reader card stands in');
+		eq(m._no_card, true, 'unlock-reader: the slot-local reads are off for it');
+		eq(calls, [], 'unlock-reader: no request to the local card at all, no VERIFY_PIN');
+		next();
+	});
+});
+
+// ...and when the UIM still lists the LOCAL card's application, wanting its
+// PIN (RG502Q + Pixel SAP, 2026-11-05): that card is not the one the modem
+// runs on, so no VERIFY_PIN goes to it
+scenario('uim: a reader card wins over a local application that wants a PIN', (next) => {
+	let calls = [];
+	let m = { timing: T, config: { pincode: '1234' }, _gen: 1,
+		reader_card: { iccid: '8944500000000000001', imsi: null },
+		uim: mkclient({ GET_CARD_STATUS: { card_status: card(uimmod.APP_STATE_PIN1_OR_UPIN_PIN_REQUIRED, 3) } }, calls) };
+
+	sim.unlock(m, (err, st) => {
+		eq([ err, st?.status ], [ null, 'ok (remote reader card)' ], 'unlock-reader-local: the reader card stands in');
+		eq(calls, [], 'unlock-reader-local: no VERIFY_PIN to the local card, no request at all');
+		next();
+	});
+});
+
+// ...nor does a failing local status read stop it: the reader card is not in
+// the slots that status describes
+scenario('uim: a reader card unlocks without asking the local status', (next) => {
+	let calls = [];
+	let m = { timing: T, config: {}, _gen: 1,
+		reader_card: { iccid: null, imsi: null },
+		uim: mkclient({ GET_CARD_STATUS: { __err: { error: 'qmi', code: 3 } } }, calls) };
+
+	sim.unlock(m, (err, st) => {
+		eq([ err, st?.status, calls ], [ null, 'ok (remote reader card)', [] ],
+			'unlock-reader-nostatus: synthesized before any request');
+		next();
+	});
+});
+
 // --- PUK unblock chain (sim.unblock_puk) --------------------------------------
 
 // UIM UNBLOCK_PIN succeeds -> done, no fallback

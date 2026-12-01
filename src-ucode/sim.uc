@@ -162,20 +162,6 @@ function watch_card_ready(modem, uim, on_ready)
 	};
 };
 
-// The QMI card status is the LOCAL slot's card. When a remote SIM is presented
-// over UIM Remote, the modem's AT side is the only view of the card actually
-// used for registration: QMI keeps saying READY / PIN1-disabled (the local
-// card, down to its ICCID and IMSI) while AT says "SIM PIN" for the remote
-// card. Seen on an RG502Q + Pixel SAP, 2026-11-05. The phone's own unlock does
-// not transfer to the modem; the remote card's PIN is enabled and is the
-// configured PIN. The card verifies it — a wrong value is rejected with
-// CME 16 — so never guess: no configured PIN, no attempt.
-//
-// The AT card state only becomes SIM PIN after the remote card has been offered
-// and the modem has started its UIM session (~20 s), long after the QMI unlock
-// returned. Poll a bounded window and enter the configured PIN once. CME 16
-// stops the watch (the configured PIN is wrong); busy/failure errors are
-// retried — they mean the VERIFY never reached the card.
 function unlock_uim(modem, cb, tries)
 {
 	let uim = modem.uim;
@@ -183,6 +169,24 @@ function unlock_uim(modem, cb, tries)
 	// the session ended under a retry (see poll_again)
 	if (!uim)
 		return cb({ error: 'modem_gone' });
+
+	// A CARD SERVED OVER A READER SESSION (deps.reader_card) is the card the
+	// modem runs on, whatever the UIM status says: it never appears in the
+	// UIM slots (RG502Q-EA, 2026-11-14), and an application the status does
+	// list is the LOCAL card's (RG502Q + Pixel SAP, 2026-11-05) — answering
+	// for it would send a VERIFY_PIN to the wrong card. So the unlock reports
+	// the published card without asking for the status at all, and the modem's own SIM
+	// manager handles it, including any PIN through its internal path: the
+	// core enters no PIN for a reader card, that is the plugin's. `_no_card`
+	// is set deliberately: the slot-local PLMN reads describe the local card.
+	if (modem.reader_card) {
+		modem._no_card = true;
+		return cb(null, {
+			status: 'ok (remote reader card)',
+			pin1_state: 3,
+			pin1_retries: null,
+		});
+	}
 
 	let pincode = effective_pincode(modem);
 	let settle = modem.timing?.sim_settle ?? 5000;
@@ -195,25 +199,6 @@ function unlock_uim(modem, cb, tries)
 			return cb({ error: 'card_status', detail: err });
 
 		let found = find_app(data.card_status);
-
-		// A card served over a reader session never appears in the modem's
-		// UIM slots (HW-observed RG502Q-EA, 2026-11-14), so the unlock
-		// reports the card the plugin published: the status is synthesized
-		// and the modem's own SIM manager handles the card — including any
-		// PIN, through its internal path (a daemon-level `pincode` would go
-		// through QMI UIM VERIFY_PIN, which the reader's SAP server
-		// intercepts; the core never enters a PIN for a reader card — that
-		// is the plugin's job, latched and ledgered, see wwand-rsim#3).
-		// `_no_card` is set deliberately: the modem has no card of its own,
-		// so the PLMN reads for a slot-local card are skipped for this one.
-		if (!found && modem.reader_card) {
-			modem._no_card = true;
-			return cb(null, {
-				status: 'ok (remote reader card)',
-				pin1_state: 3,
-				pin1_retries: null,
-			});
-		}
 
 		if (!found) {
 			if ((tries ?? 0) < CARD_POLL_TRIES) {
@@ -2512,12 +2497,12 @@ export function read_iccid(modem, cb)
 
 	// A card served over a reader session never appears in the modem's UIM
 	// slots, its DMS cache or its AT layer — those describe the last LOCAL
-	// card (HW-observed RG502Q-EA, 2026-11-14: a stale local ICCID answered
-	// while the reader's card was active). For a reader card the identity
-	// the plugin published is the only honest source, so it comes first and
-	// the modem-side reads never run — the IMSI/ICCID pair stays consistent.
-	if (modem.reader_card?.iccid != null)
-		push(chain, (done) => done(modem.reader_card.iccid));
+	// card (a stale local ICCID answered while the reader's card was active,
+	// RG502Q-EA, 2026-11-14). For a reader card the published identity is the
+	// only source, and an ICCID it does not know yet stays null rather than
+	// being filled in from the local card — the pair stays one card's.
+	if (modem.reader_card)
+		return cb(modem.reader_card.iccid ?? null);
 	if (modem.uim)
 		push(chain, (done) => read_ef(modem, EF_ICCID, (b) =>
 			done(b != null ? hexmod.bytes_to_iccid(b) : null)));
@@ -2574,7 +2559,19 @@ export function read_identity(modem, cb, opts)
 	let out = { imsi: null, iccid: null, msisdn: null };
 
 	let imsi_chain = [];
-	if (modem.uim)
+
+	// A CARD SERVED OVER A READER SESSION (deps.reader_card) never appears in
+	// the modem's UIM slots, its DMS cache or its AT layer: every modem-side
+	// read below describes the last LOCAL card. QMI keeps reporting that card
+	// — READY, down to its ICCID and IMSI — while the modem registers on the
+	// remote one (RG502Q + Pixel SAP, 2026-11-05; the stale local IMSI
+	// answered while the reader's card was active, RG502Q-EA, 2026-11-14).
+	// So for a reader card the published identity is the ONLY source, as in
+	// read_iccid: any modem-side read — even for a field not published yet —
+	// could pair the local card's IMSI with the reader card's ICCID.
+	if (modem.reader_card)
+		push(imsi_chain, (done) => done(modem.reader_card.imsi ?? null));
+	else if (modem.uim)
 		push(imsi_chain, (done) => read_ef(modem, EF_IMSI, (b) =>
 			done(b != null ? substr(swap_nibbles(b), 3) : null)));   // strip len+parity
 	// DMS GET_IMSI answers from the firmware's cache: right after a card
@@ -2584,10 +2581,7 @@ export function read_identity(modem, cb, opts)
 	// matches the old card's wwand_sim. opts.fresh leaves it out.
 	// ...unless there is no other way at all: a modem whose UIM cannot read
 	// EF_IMSI and that has no AT channel would otherwise have no IMSI.
-	// bench fix 2026-11-15: a card served by a reader session NEVER leaves
-	// its IMSI in that cache — the cache describes the last LOCAL card
-	// (HW-seen on RG502QEA-AA: ICE card's IMSI served for the Pixel's card,
-	// a mismatched imsi/iccid pair). Never trust it for a reader card.
+	// Never for a reader card: the cache is the last LOCAL card's.
 	if (modem.dms && !modem.reader_card && (!opts?.fresh || !modem.at))
 		push(imsi_chain, (done) => modem.dms.request('GET_IMSI', {}, (e, d) =>
 			done((!e && length(d?.imsi ?? '')) ? d.imsi : null), { no_recovery: true }));
@@ -2595,23 +2589,15 @@ export function read_identity(modem, cb, opts)
 		push(imsi_chain, (done) => modem.at.send('AT+CIMI', (e, r) =>
 			done(e ? null : at_digits(r?.lines, 14))));
 
-	// A card served over a reader session never appears in the modem's UIM
-	// slots, its DMS cache or its AT layer — every modem-side read above
-	// describes the last LOCAL card (HW-observed RG502Q-EA, 2026-11-14: the
-	// stale local IMSI answered while the reader's card was active). The
-	// plugin's info event publishes the reader card's identity (see the rsim
-	// plugin's info handler: modem.reader_card); for a reader card it is
-	// the honest source, so it wins.
-	if (modem.reader_card?.imsi != null)
-		push(imsi_chain, (done) => done(modem.reader_card.imsi));
-
 	first_of(imsi_chain, (imsi) => {
 		out.imsi = imsi;
 
 		read_iccid(modem, (iccid) => {
 			out.iccid = iccid;
 
-			if (!modem.dms)
+			// a reader card publishes no MSISDN, and DMS would give the
+			// local card's beside the reader card's IMSI and ICCID
+			if (!modem.dms || modem.reader_card)
 				return cb(out);
 
 			modem.dms.request('GET_MSISDN', {}, (err, data) => {
