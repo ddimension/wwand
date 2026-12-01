@@ -488,7 +488,14 @@ config wwand_modem 'm0'
 	                                 #   unset = the modem keeps its own. See
 	                                 #   "RAT priority" below
 	option mcc '262'                 # manual PLMN selection (optional, needs mnc)
-	option mnc '01'
+	option mnc '01'                  #   QMI writes it during its init; MBIM and NCM
+	                                 #   at the first registration of each modem
+	                                 #   start, through modem_set_network_selection
+	                                 #   (NAS / AT+COPS / MBIM, skipped when the
+	                                 #   modem already runs it); its interfaces are
+	                                 #   dialled after that, and a refused selection
+	                                 #   is retried at most 3 times. Keep the MNC's
+	                                 #   own width: '01' is not '001'
 	option plmn_list ''              # name of a `wwand_plmnlist` section restored to
 	                                 #   the SIM's user PLMN list before radio-on
 	option nr5g_mode ''              # nsa|sa|both: which 5G NR flavours the modem may

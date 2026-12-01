@@ -1101,7 +1101,84 @@ export function create(opts)
 
 	// modem reached service: write back l3 device names, run autosetup APN
 	// fill, (re)establish this modem's IDLE interface-bound contexts.
+	let modem_registered_rest;
+
 	let modem_registered = (modem, data) => {
+		// `option mcc`/`mnc` ON A MODEM WHOSE INIT DOES NOT WRITE IT. The QMI
+		// init sets the manual PLMN itself (modem_init_qmi.uc, "setting manual
+		// PLMN"); the MBIM and NCM backends never did, so a Fibocom FM350-GL
+		// configured for 262/01 stayed in automatic selection on 262/02
+		// (`+COPS: 0,2,"26202",7`, 2026-12-01). The interactive network
+		// selection already reaches both — NAS over a passthrough, AT+COPS,
+		// MBIM REGISTER_STATE — with its read-back guard, so the config takes
+		// that same path at the first registration, where the modem can take a
+		// selection. The rest of the registration — adopting and dialling the
+		// contexts — WAITS for it, or a dial goes out on the operator the
+		// modem is about to leave. Done once per modem object, so a later
+		// choice on the status page is not undone; a failure is tried again
+		// at the next registration, at most three times, so a
+		// selection the network keeps refusing does not re-register forever.
+		// a registration while the selection runs is the modem moving under
+		// it: noted, and the callback below runs the rest once, when it is
+		// done — a +CEREG URC can come before the selection's own answer
+		if (modem._cfg_plmn_busy) {
+			modem._cfg_plmn_reg_seen = true;
+			return;
+		}
+
+		// the first registration after a selection that CHANGED something:
+		// this is the modem on the new operator, and the wait is over
+		if (modem._cfg_plmn_wait) {
+			modem._cfg_plmn_wait.cancel();
+			modem._cfg_plmn_wait = null;
+		}
+
+		if (!modem._cfg_plmn_done && modem.protocol != 'qmi' &&
+		    modem.config?.mcc && modem.config?.mnc && self.modem_set_network_selection &&
+		    (modem._cfg_plmn_tries ?? 0) < 3) {
+			modem._cfg_plmn_busy = true;
+			modem._cfg_plmn_reg_seen = false;
+			modem._cfg_plmn_tries = (modem._cfg_plmn_tries ?? 0) + 1;
+
+			return self.modem_set_network_selection(modem.id, 'manual', modem.config.mcc,
+				sprintf('%s', modem.config.mnc), (err, res) => {
+					modem._cfg_plmn_busy = false;
+
+					// the modem object may have been replaced meanwhile
+					if (self.modems[modem.id]?.modem !== modem)
+						return;
+
+					if (err) {
+						log('warn', sprintf('modem %s: the configured PLMN %s/%s was not set (try %d of 3): %J',
+							modem.id, modem.config.mcc, modem.config.mnc, modem._cfg_plmn_tries, err));
+						return modem_registered_rest(modem, data);
+					}
+
+					modem._cfg_plmn_done = true;
+
+					// ALREADY RUNNING IT, or the modem re-registered before the
+					// selection answered: nothing left to wait for
+					if (res?.unchanged || modem._cfg_plmn_reg_seen)
+						return modem_registered_rest(modem, data);
+
+					// A CHANGE IS ACKNOWLEDGED BEFORE IT IS DONE — over NAS
+					// the set answers before the modem re-registers — so the
+					// rest waits for the next `registered`, which is the modem
+					// on the new operator. Bounded: a modem that announces
+					// none within 60 s gets its contexts anyway.
+					modem._cfg_plmn_wait = uloop.timer(60000, () => {
+						modem._cfg_plmn_wait = null;
+
+						if (self.modems[modem.id]?.modem === modem)
+							modem_registered_rest(modem, data);
+					});
+				});
+		}
+
+		return modem_registered_rest(modem, data);
+	};
+
+	modem_registered_rest = (modem, data) => {
 		// the slot list once per modem object, so the inventory knows the
 		// cards in the slots that are not active before anyone opens the
 		// status page (which reads it on its own after that)

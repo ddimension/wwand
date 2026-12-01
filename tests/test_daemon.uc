@@ -1697,6 +1697,68 @@ uloop.timer(900, () => {
 });
 
 uloop.run();
+// --- option mcc/mnc on a modem whose init does not write it ------------------
+// The QMI init sets the manual PLMN itself; MBIM and NCM never did — an
+// FM350-GL configured for 262/01 stayed automatic on 262/02 (2026-12-01). The
+// first registration takes it through the network selection (here its AT
+// path, whose read-back guard decides), once per modem object.
+(() => {
+	let sent = [], hook = null, refuse = false;
+	let mk = (proto) => {
+		let fake = {
+			modem: { create: (o) => {
+				hook = o.deps.on_event;
+				return { id: o.id, state: 'READY', config: o.config, protocol: proto,
+				         start: () => null, stop: () => null, note_connect_success: () => null,
+				         with_nas: (cb) => cb(null),
+				         at: { send: (cmd, cb) => {
+					push(sent, cmd);
+					if (refuse && index(cmd, 'AT+COPS=1') == 0)
+						return cb({ error: 'ERROR' }, null);
+					cb(null, { lines: (cmd == 'AT+COPS?') ? [ '+COPS: 0,2,"26202",7' ] : [] });
+				} } };
+			} },
+			context: { create: (o) => ({ state: 'IDLE', name: o.name, modem: o.modem, config: o.config,
+			                             down: (cb) => cb ? cb() : null, modem_event: () => null }) },
+		};
+		let d = daemon_mod.create({ timing: TIMING, deps: { log: () => null,
+			load_qmi: () => fake, load_mbim: () => fake } });
+
+		d.apply_config(config.parse({ network: {
+			m0: { '.type': 'wwand_modem', device: '/dev/mock0', protocol: proto, mcc: '262', mnc: '01' },
+		} }));
+		return d;
+	};
+
+	let d = mk('mbim');
+	sent = [];
+	hook(d.modems.m0.modem, 'registered', {});
+	ok(index(sent, 'AT+COPS=1,2,"26201"') >= 0, 'cfg plmn: an MBIM modem gets the configured PLMN, MNC width kept');
+	let n = length(filter(sent, (c) => index(c, 'AT+COPS=1') == 0));
+	hook(d.modems.m0.modem, 'registered', {});
+	eq(length(filter(sent, (c) => index(c, 'AT+COPS=1') == 0)), n,
+		'cfg plmn: ...once per modem, not at every registration');
+	d.shutdown();
+
+	d = mk('qmi');
+	sent = [];
+	hook(d.modems.m0.modem, 'registered', {});
+	eq(filter(sent, (c) => index(c, 'COPS') >= 0), [], 'cfg plmn: a QMI modem is left to its own init');
+	d.shutdown();
+
+	// a selection the modem refuses is tried at the next registration, but
+	// not forever: each try is a re-registration
+	refuse = true;
+	d = mk('mbim');
+	sent = [];
+	for (let i = 0; i < 5; i++)
+		hook(d.modems.m0.modem, 'registered', {});
+	eq(length(filter(sent, (c) => index(c, 'AT+COPS=1') == 0)), 3,
+		'cfg plmn: a refused selection is tried at most three times per modem');
+	d.shutdown();
+	refuse = false;
+})();
+
 // --- a held modem is not dialled, parked or not; one that cannot be held says so
 // After a non-destructive restart the modem registers again and the still-up
 // interface is ADOPTED — through retry_activate, which knew nothing of the
