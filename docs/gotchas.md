@@ -158,6 +158,22 @@ once session links exist (it is link id 0), and the link id is the slot —
 2026-11-30 (VLAN ids 1 and 2 refused; a `type wwan linkid 1` link created).
 Guarded in `tests/test_datapath` ("wwan: …").
 
+### An MBIM modem scans for networks over MBIM
+**Not while it is connected, and it may not need to.** `VISIBLE_PROVIDERS` is
+allowed to answer `Busy` whenever a PDP context is active (Microsoft,
+oid-wwan-visible-providers), and a Fibocom FM350-GL does, at once, for the
+full and the restricted scan alike. Idle, its MBIM scan took 266 s — past
+Microsoft's 200 s worst case — while `AT+COPS=?` answered in 55 s during a live
+connection. ModemManager scans over AT first for the same reason and uses MBIM
+only without an AT port (mm-broadband-modem-mbim.c, main 2c0ecd7). And a
+`modem_mbim_raw` experiment cannot settle it: that path stops at 120 s, and an
+MBIM answer after the timeout is dropped without a log line
+(`mbim_client.uc` on_message).
+
+*Evidence:* windows-driver-docs 7fd40ad (oid-wwan-visible-providers,
+mb-miniport-driver-performance-requirements); HW-measured on the J3455 box,
+FM350-GL 81600.0000.00.29.23.06_GC, 2026-12-01.
+
 ### A client id is enough to tell QMI clients apart
 **Not on QRTR.** Over QMUX the client id is in every frame. Over QRTR there is
 no QMUX header: a service tells its clients apart by the SOURCE (node, port) of

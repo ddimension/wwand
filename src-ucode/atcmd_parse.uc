@@ -811,56 +811,79 @@ export function parse_cops_read(lines)
 // <stat>: 0 unknown, 1 available, 2 current, 3 forbidden. Returns
 // [ { mcc, mnc, name, status:'available'|'current'|'forbidden' }, ... ]; the
 // trailing numeric value-range groups (no quoted mccmnc) are skipped.
+//
+// TWO VENDOR DEPARTURES, both HW-seen on a Fibocom FM350-GL (MediaTek T700,
+// 81600.0000.00.29.23.06_GC, 2026-12-01), which scanned "nothing" because of them:
+// - the answer is SPLIT over lines: `+COPS:` alone, the descriptors on the next
+//   line, the value ranges on a third. So the lines are read as one text.
+// - a descriptor carries the TAC as a quoted 5th field before the AcT:
+//   (2,"vodafone.de","","26202","B08B",7). The AcT is the first BARE number
+//   after the PLMN id, which is 3GPP's 5th field and MediaTek's 6th.
+// The same PLMN listed once per RAT (26201 as LTE and as NR) becomes one entry
+// with both in `rats`, as the QMI scan reports it.
 export function parse_cops_scan(lines)
 {
-	let out = [];
+	let out = [], seen = {};
+	let all = join('', lines ?? []);
 
-	for (let l in (lines ?? [])) {
-		let m = match(l, /\+COPS:\s*(.*)/);
+	let m = match(all, /\+COPS:\s*(.*)/);
 
-		if (!m)
+	if (!m)
+		return out;
+
+	for (let g in (match(m[1], /\(([^()]*)\)/g) ?? [])) {
+		let f = split(g[1], ',');
+
+		if (length(f) < 4)
+			continue;   // a mode/AcT value-range group, not an operator
+
+		let numeric = replace(trim(f[3]), /"/g, '');
+
+		if (!match(numeric, /^[0-9]{5,6}$/))
+			continue;   // no quoted PLMN id -> not an operator descriptor
+
+		let stat = +trim(f[0]);
+		let mnc_s = substr(numeric, 3);
+		let mcc = +substr(numeric, 0, 3), mnc = +mnc_s;
+
+		// THE QUOTED PLMN ID SAYS HOW MANY MNC DIGITS THERE ARE, and it is
+		// the only thing that does: 310030 and 31030 name different
+		// operators and both become the integer 30. Reformatting with a
+		// fixed %02d below threw that away, so an entry picked from this
+		// list could not be selected again as what it was.
+		let mnc_digits = length(mnc_s);
+
+		// the access technology (3GPP 27.007 <AcT>): the first bare number
+		// after the PLMN id (see above); normalise through the canonical RAT
+		// map so NB-IoT (AcT 9) and EC-GSM-IoT (AcT 8) are reported as
+		// such, not folded into LTE/GSM
+		let rat = null;
+
+		for (let i = 4; i < length(f); i++)
+			if (match(trim(f[i]), /^[0-9]+$/)) {
+				rat = ratmod.label(ratmod.from_at_cops_act(+trim(f[i])));
+				break;
+			}
+
+		let status = (stat == 2) ? 'current' : (stat == 3) ? 'forbidden' : 'available';
+		let key = sprintf('%s|%s', numeric, status);
+
+		if (seen[key]) {
+			if (rat && index(seen[key].rats, rat) < 0)
+				push(seen[key].rats, rat);
+
 			continue;
-
-		for (let g in (match(m[1], /\(([^()]*)\)/g) ?? [])) {
-			let f = split(g[1], ',');
-
-			if (length(f) < 4)
-				continue;   // a mode/AcT value-range group, not an operator
-
-			let numeric = replace(trim(f[3]), /"/g, '');
-
-			if (!match(numeric, /^[0-9]{5,6}$/))
-				continue;   // no quoted PLMN id -> not an operator descriptor
-
-			let stat = +trim(f[0]);
-			let mnc_s = substr(numeric, 3);
-			let mcc = +substr(numeric, 0, 3), mnc = +mnc_s;
-
-			// THE QUOTED PLMN ID SAYS HOW MANY MNC DIGITS THERE ARE, and it is
-			// the only thing that does: 310030 and 31030 name different
-			// operators and both become the integer 30. Reformatting with a
-			// fixed %02d below threw that away, so an entry picked from this
-			// list could not be selected again as what it was.
-			let mnc_digits = length(mnc_s);
-
-			// optional 5th field = the access technology (3GPP 27.007 <AcT>);
-			// normalise through the canonical RAT map so NB-IoT (AcT 9) and
-			// EC-GSM-IoT (AcT 8) are reported as such, not folded into LTE/GSM
-			let rat = null;
-
-			if (length(f) >= 5 && match(trim(f[4]), /^[0-9]+$/))
-				rat = ratmod.label(ratmod.from_at_cops_act(+trim(f[4])));
-
-			push(out, {
-				mcc:    mcc,
-				mnc:    mnc,
-				mnc_digits: mnc_digits,
-				plmn:   sprintf('%d/%s', mcc, mnc_s),
-				name:   replace(trim(f[1]), /"/g, ''),
-				status: (stat == 2) ? 'current' : (stat == 3) ? 'forbidden' : 'available',
-				rats:   rat ? [ rat ] : [],
-			});
 		}
+
+		push(out, seen[key] = {
+			mcc:    mcc,
+			mnc:    mnc,
+			mnc_digits: mnc_digits,
+			plmn:   sprintf('%d/%s', mcc, mnc_s),
+			name:   replace(trim(f[1]), /"/g, ''),
+			status: status,
+			rats:   rat ? [ rat ] : [],
+		});
 	}
 
 	return out;

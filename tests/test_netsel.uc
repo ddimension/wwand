@@ -766,11 +766,11 @@ daemon.shutdown();
 // in the base package, so the modem offers the method and nobody else does.
 (function() {
 	let asked = 0;
-	let mk = (native) => {
+	let mk = (native, at) => {
 		let fake = {
 			modem: { create: (o) => {
 				let m = { id: o.id, state: 'READY', config: o.config, protocol: 'mbim',
-				          at: null, with_nas: (cb) => cb(null),
+				          at: at ?? null, with_nas: (cb) => cb(null),
 				          start: () => null, stop: () => null };
 
 				if (native)
@@ -816,6 +816,38 @@ daemon.shutdown();
 	mk((cb) => cb({ error: 'mbim', status: 9 }, null)).modem_scan('m0', (err) => {
 		eq(err?.error, 'mbim', 'scan ladder: a refused native scan reports the refusal');
 	});
+
+	// MBIM Busy is the modem saying it does not scan while connected (an
+	// FM350-GL, at once): named, so the UI can say it in words
+	mk((cb) => cb({ error: 'mbim', status: 1 }, null)).modem_scan('m0', (err) => {
+		eq(err?.error, 'scan_busy', 'scan ladder: MBIM Busy is scan_busy');
+	});
+	mk((cb) => cb({ error: 'timeout' }, null)).modem_scan('m0', (err) => {
+		eq(err?.error, 'scan_timeout', 'scan ladder: a native scan out of time is scan_timeout');
+	});
+
+	// AT comes first. Out of time, it has had its minutes: no second scan
+	asked = 0;
+	// (the daemon's own bring-up probes ride the same port: refused here)
+	let at_timeout = { send: (cmd, cb, o) => {
+		if (cmd != 'AT+COPS=?')
+			return cb({ error: 'ERROR' }, null);
+
+		eq(o?.timeout, 300000, 'scan ladder: AT+COPS=? gets 300 s');
+		cb({ error: 'timeout' }, null);
+	} };
+	mk((cb) => cb(null, ops), at_timeout).modem_scan('m0', (err) => {
+		eq(err?.error, 'scan_timeout', 'scan ladder: an AT scan out of time is scan_timeout');
+	});
+	eq(asked, 0, 'scan ladder: ...and the MBIM scan is not started after it');
+
+	// refused at once, the modem's own MBIM scan is worth asking
+	let at_refused = { send: (cmd, cb) => cb({ error: 'ERROR' }, null) };
+	mk((cb) => cb(null, ops), at_refused).modem_scan('m0', (err, res) => {
+		eq([ err, res?.operators, res?.at_error ], [ null, ops, { error: 'ERROR' } ],
+			'scan ladder: an AT refusal falls to the MBIM scan, which answers');
+	});
+	eq(asked, 1, 'scan ladder: ...asked once');
 })();
 
 // --- and the same bottom rung for network SELECTION --------------------------

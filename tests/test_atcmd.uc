@@ -745,6 +745,18 @@ eq(atcmd.parse_cops_scan([ '+COPS: (2,"A","A","26201"),(1,"B","B","26202",0),(1,
 	{ mcc: 262, mnc: 3, mnc_digits: 2, plmn: '262/03', name: 'C', status: 'available', rats: [ '5G-SA' ] },
 ], 'cops: AcT mapping (none/GSM/5G-SA)');
 
+// A FIBOCOM FM350-GL (MediaTek T700, 2026-12-01) splits the answer over three
+// lines and puts the TAC before the AcT; the same PLMN once per RAT merges.
+// This is the modem's literal answer — parsed line by line it gave nothing.
+eq(atcmd.parse_cops_scan([
+	'+COPS:',
+	'(2,"vodafone.de","","26202","B08B",7),(1,"26201","26201","26201","B08B",7),(1,"26201","26201","26201","007B72",11),',
+	',(0-3),(0-2)',
+]), [
+	{ mcc: 262, mnc: 2, mnc_digits: 2, plmn: '262/02', name: 'vodafone.de', status: 'current',   rats: [ 'LTE' ] },
+	{ mcc: 262, mnc: 1, mnc_digits: 2, plmn: '262/01', name: '26201',       status: 'available', rats: [ 'LTE', '5G-SA' ] },
+], 'cops: a split answer with the TAC field, one entry per PLMN with both RATs');
+
 // IoT AcT values now surface distinctly instead of being folded into GSM/LTE
 eq(atcmd.parse_cops_scan([ '+COPS: (1,"IoTnet","IoT","26201",8),(1,"NBnet","NB","26202",9)' ]), [
 	{ mcc: 262, mnc: 1, mnc_digits: 2, plmn: '262/01', name: 'IoTnet', status: 'available', rats: [ 'EC-GSM-IoT' ] },

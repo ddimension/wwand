@@ -262,7 +262,32 @@ export function install(self, o)
 	// network scan (COPS=? equivalent): the visible operators. Genuinely SLOW —
 	// AT+COPS=? regularly takes minutes (QMI NAS scans too, on busy bands).
 	// QMI/passthrough via NAS Network Scan; AT fallback via AT+COPS=? on NCM.
-	const SCAN_TIMEOUT_MS = 240000;
+	//
+	// 300 s, ModemManager's figure for the MBIM scan (mm-broadband-modem-mbim.c,
+	// main 2c0ecd7). Microsoft names 200 s as a scan's worst case
+	// (mb-miniport-driver-performance-requirements, windows-driver-docs
+	// 7fd40ad), and a Fibocom FM350-GL went past both that and the former
+	// 240 s: AT+COPS=? took 55 s twice and over 240 s twice the same day, its
+	// MBIM scan 266 s (2026-12-01).
+	const SCAN_TIMEOUT_MS = 300000;
+
+	// an AT scan error this soon is a refusal, not a scan that ran and failed
+	const AT_REFUSAL_S = 30;
+
+	// one name per way a scan ends without a list, so the UI can say it in
+	// words rather than print "at" or "mbim"
+	let scan_err = (err, extra) => {
+		if (err?.error == 'timeout')
+			return { error: 'scan_timeout', detail: sprintf('no answer within %d s', SCAN_TIMEOUT_MS / 1000), ...(extra ?? {}) };
+
+		// MBIM_STATUS_BUSY (1): a modem need not scan while a PDP context is
+		// active and says so with Busy (Microsoft, oid-wwan-visible-providers,
+		// windows-driver-docs 7fd40ad) — the FM350-GL does, at once
+		if (err?.error == 'mbim' && err.status == 1)
+			return { error: 'scan_busy', detail: 'the modem does not scan while a data connection is active', ...(extra ?? {}) };
+
+		return null;
+	};
 
 	self.modem_scan = function(ref, cb) {
 		let entry = check_modem(ref, cb);
@@ -290,7 +315,7 @@ export function install(self, o)
 
 			entry.modem.native_scan((err, ops) => {
 				if (err)
-					return cb({ error: 'mbim', detail: err, ...(extra ?? {}) });
+					return cb(scan_err(err, extra) ?? { error: 'mbim', detail: err, ...(extra ?? {}) });
 
 				cb(null, { operators: ops ?? [], ...(extra ?? {}) });
 			}, SCAN_TIMEOUT_MS);
@@ -302,9 +327,21 @@ export function install(self, o)
 			if (!at)
 				return mbim_scan(extra);
 
+			let t0 = time();
+
 			at.send('AT+COPS=?', (err, res) => {
+				// a scan that ran out of time has had its minutes: no second
+				// scan after it. One the AT side REFUSED — within AT_REFUSAL_S,
+				// so not an error at the end of a long scan — is worth the
+				// modem's own MBIM scan, where it has one (connected, an
+				// FM350-GL answers that with Busy, which then says why)
+				if (err?.error == 'timeout')
+					return cb(scan_err(err, extra));
+
 				if (err)
-					return cb({ error: 'at', detail: err, ...(extra ?? {}) });
+					return (type(entry.modem.native_scan) == 'function' && time() - t0 <= AT_REFUSAL_S)
+						? mbim_scan({ at_error: err, ...(extra ?? {}) })
+						: cb({ error: 'at', detail: err, ...(extra ?? {}) });
 
 				cb(null, { operators: atcmd.parse_cops_scan(res?.lines), ...(extra ?? {}) });
 			}, { timeout: SCAN_TIMEOUT_MS });
