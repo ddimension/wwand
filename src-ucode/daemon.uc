@@ -1101,9 +1101,59 @@ export function create(opts)
 
 	// modem reached service: write back l3 device names, run autosetup APN
 	// fill, (re)establish this modem's IDLE interface-bound contexts.
-	let modem_registered_rest;
+	let modem_registered_rest, modem_registered, apply_cfg_plmn_now;
 
-	let modem_registered = (modem, data) => {
+	// the configured PLMN on a modem that is registered already (a card
+	// change reported after its registration, modem_sim_refresh): the
+	// selection only — the contexts were handled by that registration. The
+	// same guards as at a registration (non-QMI, configured, three tries,
+	// the card generation); a change makes the modem re-register, and that
+	// registration finds it done.
+	apply_cfg_plmn_now = (modem) => {
+		if (modem._cfg_plmn_done || modem._cfg_plmn_busy || modem.protocol == 'qmi' ||
+		    !modem.config?.mcc || !modem.config?.mnc || !self.modem_set_network_selection ||
+		    (modem._cfg_plmn_tries ?? 0) >= 3)
+			return;
+
+		let gen = modem._cfg_plmn_gen ?? 0;
+
+		modem._cfg_plmn_busy = true;
+		modem._cfg_plmn_reg_seen = false;
+		modem._cfg_plmn_tries = (modem._cfg_plmn_tries ?? 0) + 1;
+
+		self.modem_set_network_selection(modem.id, 'manual', modem.config.mcc,
+			sprintf('%s', modem.config.mnc), (err) => {
+				modem._cfg_plmn_busy = false;
+
+				if (self.modems[modem.id]?.modem !== modem)
+					return;
+
+				// a registration that came while this ran was held back by
+				// modem_registered (busy): its handling is owed from here
+				let reg = modem._cfg_plmn_reg_seen;
+				modem._cfg_plmn_reg_seen = false;
+
+				// yet another card meanwhile: the selection for that one
+				if ((modem._cfg_plmn_gen ?? 0) != gen) {
+					if (reg)
+						return modem_registered(modem, {});
+					if (modem.state == 'READY')
+						apply_cfg_plmn_now(modem);
+					return;
+				}
+
+				if (err)
+					log('warn', sprintf('modem %s: the configured PLMN %s/%s was not set (try %d of 3): %J',
+						modem.id, modem.config.mcc, modem.config.mnc, modem._cfg_plmn_tries, err));
+				else
+					modem._cfg_plmn_done = true;
+
+				if (reg)
+					modem_registered_rest(modem, {});
+			});
+	};
+
+	modem_registered = (modem, data) => {
 		// `option mcc`/`mnc` ON A MODEM WHOSE INIT DOES NOT WRITE IT. The QMI
 		// init sets the manual PLMN itself (modem_init_qmi.uc, "setting manual
 		// PLMN"); the MBIM and NCM backends never did, so a Fibocom FM350-GL
@@ -1140,6 +1190,8 @@ export function create(opts)
 			modem._cfg_plmn_reg_seen = false;
 			modem._cfg_plmn_tries = (modem._cfg_plmn_tries ?? 0) + 1;
 
+			let gen = modem._cfg_plmn_gen ?? 0;
+
 			return self.modem_set_network_selection(modem.id, 'manual', modem.config.mcc,
 				sprintf('%s', modem.config.mnc), (err, res) => {
 					modem._cfg_plmn_busy = false;
@@ -1147,6 +1199,13 @@ export function create(opts)
 					// the modem object may have been replaced meanwhile
 					if (self.modems[modem.id]?.modem !== modem)
 						return;
+
+					// ANOTHER CARD came in while it ran (modem_sim_refresh
+					// counted it): this answer was for the card before, so it
+					// neither settles nor counts — the selection runs again
+					// for the card in the slot now, and the rest after it
+					if ((modem._cfg_plmn_gen ?? 0) != gen)
+						return modem_registered(modem, data);
 
 					if (err) {
 						log('warn', sprintf('modem %s: the configured PLMN %s/%s was not set (try %d of 3): %J',
@@ -1735,6 +1794,34 @@ export function create(opts)
 		// active is settled when the card starts, not per profile. 35 min by
 		// default: a card's rollback timer plus the attempts around it.
 		let m = entry.modem;
+
+		// ANOTHER CARD STARTS THE NETWORK SELECTION OVER: the FM350-GL came
+		// back in automatic selection after a slot switch to another card
+		// and registered on 262/03 although 262/01 was configured
+		// (+COPS: 0,2,"26203", 2026-12-02). So the configured PLMN is applied
+		// again, its tries counted afresh — the card is new, its refusals
+		// too — and a selection still running for the card before is told
+		// by the generation that it is stale (modem_registered). The new
+		// card's registration may already have been reported (it can come
+		// before this read), and none may follow: a modem registered now
+		// gets the selection at once; one still searching at its
+		// registration, through modem_registered.
+		if (m) {
+			m._cfg_plmn_done = false;
+			m._cfg_plmn_tries = 0;
+			m._cfg_plmn_gen = (m._cfg_plmn_gen ?? 0) + 1;
+
+			// a wait for the old card's re-registration is over too: its
+			// rest would run a second time beside the new card's
+			if (m._cfg_plmn_wait) {
+				m._cfg_plmn_wait.cancel();
+				m._cfg_plmn_wait = null;
+			}
+
+			if (m.state == 'READY' && !m._cfg_plmn_busy)
+				apply_cfg_plmn_now(m);
+		}
+
 		let hold = () => m?.recovery?.hold_for_card?.(+(entry.cfg?.card_hold ?? 2100),
 			sprintf('the card\'s own IPA changed the subscription (%s -> %s)', prev, now));
 

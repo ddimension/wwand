@@ -1738,6 +1738,15 @@ uloop.run();
 	hook(d.modems.m0.modem, 'registered', {});
 	eq(length(filter(sent, (c) => index(c, 'AT+COPS=1') == 0)), n,
 		'cfg plmn: ...once per modem, not at every registration');
+
+	// another card starts the selection over: the FM350 came back in
+	// automatic selection after a slot switch (2026-12-02), so the next
+	// registration applies the configured PLMN again
+	hook(d.modems.m0.modem, 'sim_refresh', { iccid: '8988228000019215531', imsi: '901405004427899' });
+	hook(d.modems.m0.modem, 'sim_refresh', { iccid: '8948010020000000001', imsi: '260010000000001' });
+	hook(d.modems.m0.modem, 'registered', {});
+	eq(length(filter(sent, (c) => index(c, 'AT+COPS=1') == 0)), n + 1,
+		'cfg plmn: ...and again after a card change');
 	d.shutdown();
 
 	d = mk('qmi');
