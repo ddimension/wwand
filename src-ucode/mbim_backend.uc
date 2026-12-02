@@ -1133,10 +1133,28 @@ export function get_data_mode(mc, cb)
 		if (err || data?.available_data_classes == null)
 			return cb(null);
 
+		// THE 5G BIT NAMES THE MODE ITSELF: 5G_NSA (0x40) is NR on an LTE
+		// anchor, 5G_SA (0x80) NR on the 5G core (MbimDataClass, libmbim
+		// 1.32.0 mbim-enums.h). Inferring SA from "NR without the LTE bit" is
+		// wrong: a Fibocom FM350-GL on EN-DC reports 0x40 alone — no LTE bit
+		// beside it — while AT+COPS? says AcT 13 (E-UTRA-NR dual
+		// connectivity), and status read "5G-SA" (2026-12-02). Both 5G bits
+		// together read as SA, as ratmod.from_mbim() does: the mask says what
+		// is available, so an LTE bit beside SA is not proof of an anchor.
 		let dc = data.available_data_classes;
+		let nsa = (dc & ext.DATA_CLASS_5G_NSA) != 0;
+		let sa = (dc & ext.DATA_CLASS_5G_SA) != 0;
 		let lte = (dc & ext.DATA_CLASS_LTE) != 0;
-		let nr = (dc & (ext.DATA_CLASS_5G_NSA | ext.DATA_CLASS_5G_SA)) != 0;
-		let mode = nr ? (lte ? 'NSA' : 'SA') : (lte ? 'LTE' : legacy_mode(dc));
+		let nr = nsa || sa;
+		let mode = sa ? 'SA' : nsa ? 'NSA' : (lte ? 'LTE' : legacy_mode(dc));
+
+		// an NSA connection always has its LTE anchor, named or not; an SA one
+		// has none, whatever the availability mask says beside it (the shape
+		// qmi_backend.get_data_mode gives SA)
+		if (mode == 'NSA')
+			lte = true;
+		else if (mode == 'SA')
+			lte = false;
 
 		// NO MODE IS NOT A MODE. Returning { mode: null } here reads as a
 		// successful answer to every caller — it is a truthy object — so the

@@ -779,6 +779,21 @@ function s_data_mode(next) {
 			eq(dm2.mode, 'SA', 'data_mode: NR only -> SA');
 			eq(dm2.lte, false, 'data_mode: sa lte flag');
 
+			// the 5G bit names the mode: an FM350-GL on EN-DC reports 5G_NSA
+			// ALONE (0x40, no LTE bit; AT+COPS? AcT 13), and that is NSA with
+			// its LTE anchor, not SA (2026-12-02)
+			let mcn = make_mc(bc, { REGISTER_STATE: reg_state(ext.DATA_CLASS_5G_NSA) });
+			mcn.open(() => backend.get_data_mode(mcn, (dmn) => {
+			eq(dmn?.mode, 'NSA', 'data_mode: 5G_NSA alone -> NSA, not SA');
+			eq(dmn?.lte, true, 'data_mode: ...with its LTE anchor');
+
+			// both 5G bits: the explicit SA bit wins, LTE beside it or not —
+			// the mask is availability, not an anchor (as ratmod.from_mbim)
+			let mcb = make_mc(bc, { REGISTER_STATE: reg_state(ext.DATA_CLASS_LTE | ext.DATA_CLASS_5G_NSA | ext.DATA_CLASS_5G_SA) });
+			mcb.open(() => backend.get_data_mode(mcb, (dmb) => {
+			eq(dmb?.mode, 'SA', 'data_mode: both 5G bits -> SA, even with LTE');
+			eq(dmb?.lte, false, 'data_mode: ...and SA has no LTE anchor, whatever the mask offers');
+
 			let mc3 = make_mc(bc, { REGISTER_STATE: reg_state(ext.DATA_CLASS_LTE) });
 			mc3.open(() => backend.get_data_mode(mc3, (dm3) => {
 				eq(dm3.mode, 'LTE', 'data_mode: LTE only -> LTE');
@@ -836,6 +851,8 @@ function s_data_mode(next) {
 						}));
 					}));
 				}));
+			}));
+			}));
 			}));
 		}));
 	}));
