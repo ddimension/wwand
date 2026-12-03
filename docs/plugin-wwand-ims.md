@@ -302,8 +302,36 @@ Profile options `sms_smsc`, `sms_psi`.
 
 Point the phone at sipd (the `sip_gateway` address, port 5060) with an
 `extension`'s username/password. With backend `ue` sipd relays the SDP, so the
-phone must offer **AMR-WB or AMR** (no transcoding). Dial E.164 with `+` — the
+phone must offer **EVS, AMR-WB, AMR, G.722 or G.711** (no transcoding; the
+network may refuse the last two). Dial E.164 with `+` — the
 UE refuses national numbers.
+
+### In a call: hold, waiting, transfer, DTMF, codecs, video
+
+(wwand-ims 2026-12-03; host-tested, not yet on a network.)
+
+- **Hold / resume** either way: the phone's re-INVITE goes to the network
+  and the network's to the phone, `a=sendonly`/`inactive` with it. While
+  held, the relay keeps the network side fed and does not end the call
+  for silence.
+- **Two calls at once**: a second incoming call rings the phone (its call
+  waiting), and the phone may place a second one. A third gets 486.
+- **Transfer** (ECT, TS 24.629): the phone's REFER, blind or attended
+  (`Replaces`), goes into the network's dialog; the operator's ECT service
+  transfers. An operator without ECT answers 403/405/501, and the phone
+  sees that.
+- **DTMF**: RFC 4733 (`dtmf_mode=rfc4733`) is relayed as it is; SIP INFO
+  (`application/dtmf-relay`, `application/dtmf`) is turned into RFC 4733
+  events — IMS carries no other kind.
+- **Codecs**: EVS, AMR-WB, AMR, G.722, PCMA, PCMU, passed through. An
+  incoming call is answered before the phone rings, with the first codec of
+  `sip_gateway list ue_codec` the network offers (default `amr-wb amr`; add
+  `evs` for an Asterisk with an EVS codec module, `g722`/`pcma`/`pcmu` for a
+  phone without AMR).
+- **Video** (ViLTE): `ims_modem option video '1'` registers with `;video`
+  and relays H.264/H.265 like the audio, waiting for the video bearer
+  (QCI 2) as for the voice one (QCI 1). Only for a phone or PBX that does
+  video.
 
 ### An Asterisk trunk
 
