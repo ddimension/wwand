@@ -191,6 +191,12 @@ DEVICE (`IFLA_PARENT_DEV_NAME` + `IFLA_WWAN_LINK_ID`) — the `wwan` datapath. T
 more traps follow: the parent of such a modem is not "the netdev on the device"
 once session links exist (it is link id 0), and the link id is the slot —
 `t7xx` overwrites it when a second link takes an id in use.
+`mhi_wwan_mbim` gets the same datapath, with one catch: its data-path
+session is the link id plus a per-controller base, 112 for three Foxconn
+SDX72 models (`mhi_wwan_mbim.c:98-105,567`, linux 6.18.55) — those stay on
+the old path until the offset is modelled; and its wwan device hangs on the
+MHI controller, whose IP_HW0_MBIM channel names the driver (`netlink.uc`
+`wwan_driver`, `wwan_session_ok`).
 
 *Evidence:* `net/8021q/vlan.c:133-136`, `drivers/net/wwan/t7xx/t7xx_netdev.c:235,251`,
 `drivers/net/wwan/wwan_core.c:915-1000`, `t7xx_netdev.c:297-303`, linux 6.18.55; HW-seen on an FM350-GL,

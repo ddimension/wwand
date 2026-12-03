@@ -803,9 +803,27 @@ eq(netlink.select_backend(fx, 'wwan0', 'auto', true, null, { proto: 'mbim' }), '
 	'wwan: auto selects wwan for an mtk_t7xx modem');
 eq(netlink.select_backend(fx, 'wwan0', 'auto', true, null, { proto: 'qmi' }), null,
 	'wwan: never for a QMI modem');
-fx = wwan_box({ links: { '/sys/class/wwan/wwan0/device/driver': '../../../../bus/mhi/drivers/mhi_wwan_mbim' } });
-eq(netlink.select_backend(fx, 'wwan0', 'auto', true, null, { proto: 'mbim' }), 'vlan',
-	'wwan: not for mhi_wwan_mbim, whose sessions carry a per-controller offset');
+// MHI as sysfs lays it out (HP EliteBook, T99W175, OpenWrt 6.18.64,
+// 2026-12-03): the wwan device hangs on the controller mhi0, which has no
+// driver; its IP_HW0_MBIM channel is bound to mhi_wwan_mbim
+let MHI_DEV = '/sys/devices/pci0000:00/0000:00:1c.0/0000:01:00.0/mhi0';
+let mhi_box = (pci_device) => {
+	let f = fakefx.create({
+		present: { '/sys/class/net/wwan0': true, '/sys/class/wwan/wwan0': true },
+		links: { '/sys/class/net/wwan0/device': '../../../wwan0',
+		         [MHI_DEV + '/mhi0_IP_HW0_MBIM/driver']: '../../../../../../bus/mhi/drivers/mhi_wwan_mbim' },
+		files: { '/sys/class/net/wwan0/ifindex': "3\n",
+		         '/sys/devices/pci0000:00/0000:00:1c.0/0000:01:00.0/vendor': "0x105b\n",
+		         '/sys/devices/pci0000:00/0000:00:1c.0/0000:01:00.0/device': pci_device + "\n" },
+		wwan: { wwan0: { link_id: 0, parentdev: 'wwan0' } },
+	});
+	f.realpath = (p) => (p == '/sys/class/wwan/wwan0/device') ? MHI_DEV : null;
+	return f;
+};
+eq(netlink.select_backend(mhi_box('0xe0ab'), 'wwan0', 'auto', true, null, { proto: 'mbim' }), 'wwan',
+	'wwan: an MHI modem on mhi_wwan_mbim (session = link id, base 0) gets wwan');
+eq(netlink.select_backend(mhi_box('0xe11d'), 'wwan0', 'auto', true, null, { proto: 'mbim' }), 'vlan',
+	'wwan: not a Foxconn SDX72 (DW5934e), whose sessions are the link id + 112');
 fx = fakefx.create();
 eq(netlink.select_backend(fx, 'wwan0', 'auto', true, null, { proto: 'mbim' }), 'vlan',
 	'wwan: a cdc_mbim netdev (no wwan device) keeps vlan');

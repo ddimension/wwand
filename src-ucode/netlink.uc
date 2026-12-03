@@ -779,23 +779,71 @@ export function wwan_parentdev(fx, netdev)
 	return (dev && fx.exists(sprintf('/sys/class/wwan/%s', dev))) ? dev : null;
 };
 
-// The kernel driver behind a wwan device (its bus device's driver), or null.
+// The kernel driver behind a wwan device's data plane, or null. Normally the
+// driver of its bus device. On MHI the wwan device hangs on the controller
+// (`mhi0`, wwan_register_ops(&cntrl->mhi_dev->dev, ...), mhi_wwan_mbim.c:645,
+// linux 6.18.55), which has no driver of its own; the data plane is its
+// IP_HW0_MBIM channel, and that channel's driver answers (mhi_wwan_mbim; the
+// sysfs layout as on the HP EliteBook's T99W175, OpenWrt 6.18.64, 2026-12-03).
 function wwan_driver(fx, wdev)
 {
-	let l = fx.readlink ? fx.readlink(sprintf('/sys/class/wwan/%s/device/driver', wdev)) : null;
+	let base = (l) => l ? substr(l, rindex(l, '/') + 1) : null;
+	let d = base(fx.readlink ? fx.readlink(sprintf('/sys/class/wwan/%s/device/driver', wdev)) : null);
 
-	return l ? substr(l, rindex(l, '/') + 1) : null;
+	if (d)
+		return d;
+
+	let dev = fx.realpath ? fx.realpath(sprintf('/sys/class/wwan/%s/device', wdev)) : null;
+	let ctl = base(dev);
+
+	if (ctl && match(ctl, /^mhi[0-9]+$/))
+		return base(fx.readlink(sprintf('%s/%s_IP_HW0_MBIM/driver', dev, ctl)));
+
+	return null;
 }
 
 // The drivers whose wwan link id IS the MBIM session id, which is what the
 // `wwan` datapath assumes when it hands entry.id to both. mtk_t7xx puts the
 // link id straight into the DPMAIF interface index (t7xx_ccmni_wwan_newlink,
-// t7xx_netdev.c:290-310, linux 6.18.55). mhi_wwan_mbim does NOT belong here:
-// it adds a per-controller base (`link->session = mhi_mbim_get_link_mux_id(
-// cntrl) + if_id`, nonzero for three Foxconn controller models,
-// mhi_wwan_mbim.c:98-105,567, linux 6.18.55), so session N on the control plane
-// would be base + N on the data path until that mapping is modelled here.
-const WWAN_SESSION_DRIVERS = { mtk_t7xx: true };
+// t7xx_netdev.c:290-310, linux 6.18.55). mhi_wwan_mbim adds a per-controller
+// base (`link->session = mhi_mbim_get_link_mux_id(cntrl) + if_id`,
+// mhi_wwan_mbim.c:98-105,567, linux 6.18.55): 112 for three Foxconn SDX72
+// controllers, 0 for every other. So it counts only for a modem that is NOT
+// one of those, told apart by the PCI id of the function above the controller
+// (T99W640 105b:e118, DW5934e 105b:e11d/e11e, pci_generic.c:1048-1056, linux
+// 6.18.55; the third, t99w760, has no PCI entry there). On the others session
+// N on the control plane would be 112 + N on the data path.
+const WWAN_SESSION_DRIVERS = { mtk_t7xx: true, mhi_wwan_mbim: true };
+const MHI_MBIM_MUX_BASE = { '105b:e118': true, '105b:e11d': true, '105b:e11e': true };
+
+// the PCI id ('vvvv:dddd') of the function a wwan device sits on, or null
+function wwan_pci_id(fx, wdev)
+{
+	let dir = fx.realpath ? fx.realpath(sprintf('/sys/class/wwan/%s/device', wdev)) : null;
+
+	while (dir && dir != '/') {
+		if (match(substr(dir, rindex(dir, '/') + 1), /^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-9]$/)) {
+			let hex = (f) => replace(trim(fx.read(sprintf('%s/%s', dir, f)) ?? ''), /^0x/, '');
+
+			return sprintf('%s:%s', hex('vendor'), hex('device'));
+		}
+
+		dir = substr(dir, 0, rindex(dir, '/'));
+	}
+
+	return null;
+}
+
+// does this wwan device's link id equal the MBIM session (see above)?
+function wwan_session_ok(fx, wdev)
+{
+	let drv = wwan_driver(fx, wdev);
+
+	if (WWAN_SESSION_DRIVERS[drv] != true)
+		return false;
+
+	return drv != 'mhi_wwan_mbim' || !MHI_MBIM_MUX_BASE[wwan_pci_id(fx, wdev) ?? ''];
+}
 
 // The ifalias a link the `wwan` datapath created carries. An operator can
 // make a `type wwan` link of their own on the same device; created later than
@@ -1330,7 +1378,7 @@ const BUILTIN = {
 	},
 	wwan: {
 		proto: [ 'mbim' ],
-		description: 'MBIM sessions as wwan-framework links (mtk_t7xx)',
+		description: 'MBIM sessions as wwan-framework links (mtk_t7xx, mhi_wwan_mbim)',
 		links: setup_wwan_links,
 		aggregate: false,
 		programs_parent: false,
@@ -1344,7 +1392,7 @@ const BUILTIN = {
 		probe: (fx, netdev) => {
 			let wdev = wwan_parentdev(fx, netdev);
 
-			return wdev != null && WWAN_SESSION_DRIVERS[wwan_driver(fx, wdev)] == true;
+			return wdev != null && wwan_session_ok(fx, wdev);
 		},
 	},
 };
