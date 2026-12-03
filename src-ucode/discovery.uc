@@ -512,6 +512,46 @@ export function attachment(device, fx)
 	return null;
 };
 
+// PCI modems whose driver probe failed: functions of class 0x0d40xx (a
+// cellular controller, pci_ids.h PCI_CLASS_WIRELESS_* 0x0d, subclass 0x40;
+// the T99W175 and the FM350-GL report 0x0d4000) with no driver bound, while
+// a PCIe modem driver IS registered (mhi-pci-generic, mtk_t7xx) — without
+// one, an unbound modem is just an unsupported one. Such a function stays
+// on the bus with nothing to tell wwand it exists: no control port appears,
+// no hotplug follows. [ { bdf, id } ] (id 'vvvv:dddd'), [] when none.
+//
+// The measured case: a modem powered on while it was already listed (the HP
+// EliteBook's slot power cycle) is probed within milliseconds, reads all
+// ones ("BHI offset: 0xffffffff is out of range", "failed to prepare MHI
+// controller") and is left without a driver; once it has booted, a remove
+// and a rescan probe it fine (T99W175, OpenWrt r0-6896c32 / 6.18.64,
+// 2026-12-03). hwops.pci_reprobe_tick acts on this list.
+const PCI_MODEM_DRIVERS = [ 'mhi-pci-generic', 'mtk_t7xx' ];
+
+export function pci_unbound_modems(fx)
+{
+	fx = fx ?? default_fx();
+
+	if (!length(filter(PCI_MODEM_DRIVERS, (d) => fx.access('/sys/bus/pci/drivers/' + d))))
+		return [];
+
+	let out = [];
+
+	for (let dir in fx.glob('/sys/bus/pci/devices/*') ?? []) {
+		if (!match(trim(fx.read(dir + '/class') ?? ''), /^0x0d40/))
+			continue;
+
+		if (fx.readlink(dir + '/driver') != null)
+			continue;
+
+		let hex = (f) => replace(trim(fx.read(dir + '/' + f) ?? ''), /^0x/, '');
+
+		push(out, { bdf: basename(dir), id: sprintf('%s:%s', hex('vendor'), hex('device')) });
+	}
+
+	return out;
+};
+
 // /dev node ('/dev/cdc-wdm0', '/dev/wwan0qmi0', a bare basename) -> the
 // wireless-style stable anchor for `option path`: the short USB id for a
 // usbmisc control node ('1-1.3.4'), the full sysfs path for a wwan-framework

@@ -141,6 +141,22 @@ ACPI), `drivers/pci/pci-acpi.c:960-966` (`acpi` = `_RST` present), linux
 `hwops.firmware_reset_strands` and `modem_mbim` `self.reset`; guarded in
 `tests/test_modem_mbim` ("strands: …") and `tests/test_daemon`.
 
+### A PCIe modem listed on the bus can still be one wwand never sees
+
+When a slot is powered on while its card is already listed (the HP
+EliteBook 850 G7's WWAN power cycle with the EC driver in the kernel), the
+modem's driver probes it within milliseconds, before the card has booted:
+it reads all ones, fails (`mhi-pci-generic`: "BHI offset: 0xffffffff is out
+of range", "failed to prepare MHI controller", error -34) and leaves the
+function without a driver (T99W175, OpenWrt r0-6896c32 / 6.18.64,
+2026-12-03). No control port appears, so no hotplug reaches wwand, which
+waits for a modem that is on the bus. A remove and a rescan once the card
+is up probe it fine (up 6 s later there). wwand does exactly that for a
+cellular-class PCI function without a driver, three times at most
+(`hwops.uc` `pci_reprobe_tick`, `discovery.uc` `pci_unbound_modems`). It is
+not the firmware-reset case above: there `mtk_t7xx` stays bound, and a
+rescan rarely helped.
+
 ### A PCIe modem is switched off when the host shuts down
 **Only if the platform can switch it, and on OpenWrt x86 that may not be the
 case.** A USB modem loses its power with the port. A PCIe/M.2 modem is fed by

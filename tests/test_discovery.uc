@@ -1005,4 +1005,24 @@ ok(!discovery.same_hw_path(null, 'a/usb1/1-1') && !discovery.same_hw_path('a', n
 		'vendor: unreadable attributes do not throw');
 })();
 
+// a PCI modem whose driver probe failed: class 0x0d40, no driver, a PCIe modem driver registered
+(() => {
+	let dev = {
+		'/sys/bus/pci/devices/0000:01:00.0/class': '0x0d4000\n', '/sys/bus/pci/devices/0000:01:00.0/vendor': '0x105b\n',
+		'/sys/bus/pci/devices/0000:01:00.0/device': '0xe0ab\n',
+		'/sys/bus/pci/devices/0000:00:1c.0/class': '0x060400\n',
+		'/sys/bus/pci/devices/0000:02:00.0/class': '0x0d4000\n',
+	};
+	let fx = (drivers, bound) => ({
+		glob: (p) => (p == '/sys/bus/pci/devices/*') ? [ '/sys/bus/pci/devices/0000:00:1c.0',
+			'/sys/bus/pci/devices/0000:01:00.0', '/sys/bus/pci/devices/0000:02:00.0' ] : [],
+		read: (p) => dev[p],
+		readlink: (p) => (index(bound, p) >= 0) ? '../../../bus/pci/drivers/mhi-pci-generic' : null,
+		access: (p) => index(drivers, p) >= 0,
+	});
+	eq(discovery.pci_unbound_modems(fx([ '/sys/bus/pci/drivers/mhi-pci-generic' ], [ '/sys/bus/pci/devices/0000:02:00.0/driver' ])),
+		[ { bdf: '0000:01:00.0', id: '105b:e0ab' } ], 'pci_unbound_modems: the unbound cellular function, not the bridge or a bound one');
+	eq(discovery.pci_unbound_modems(fx([], [])), [], 'pci_unbound_modems: no PCIe modem driver registered -> none (an unsupported modem)');
+})();
+
 done('test_discovery');

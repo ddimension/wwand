@@ -4904,6 +4904,11 @@ export function create(opts)
 				try { inventory_refresh(); }
 				catch (e) { log('warn', sprintf('SIM inventory refresh failed (%s)', e)); }
 
+				// a PCI modem whose driver probe failed (hwops.uc,
+				// PCI_REPROBE_GRACE): nothing else would ever notice it
+				try { self.pci_reprobe_tick?.(); }
+				catch (e) { log('warn', sprintf('PCI re-probe failed (%s)', e)); }
+
 				if (deps.board) {
 					let first = null;
 					for (let n, e in self.modems) { first = e; break; }
@@ -5942,7 +5947,7 @@ export function create(opts)
 	hwops.install(self, { log: log, check_modem: check_modem, board: deps.board,
 	                      board_gpio_ok: board_gpio_ok,
 	                      reset_fallback_ms: self.timing?.reset_fallback_ms,
-	                      timer: deps.hw_timer });
+	                      timer: deps.hw_timer, pci_fx: deps.pci_fx });
 
 	// A plugin parking a modem's radio (a card lent to another modem) or
 	// handing it back. The DAEMON records the park, so the hand-back follows

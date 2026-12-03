@@ -7,7 +7,21 @@
 'use strict';
 
 import * as uloop from 'uloop';
+import * as fs from 'fs';
 import * as carrier from 'wwand.carrier_config';
+import * as disc from 'wwand.discovery';
+
+// A PCI modem left without a driver (discovery.pci_unbound_modems: its probe
+// failed on a card that had not booted yet) gets a remove and a rescan once
+// it has been seen so for PCI_REPROBE_GRACE seconds — time for its boot, and
+// for a board helper that does the same at boot (the HP EliteBook's unlock
+// package) — and again after each pause of PCI_REPROBE_BACKOFF, then never.
+//
+// THIS IS NOT THE FIRMWARE-RESET CASE ABOVE. There the driver stays bound
+// (mtk_t7xx in t7xx_mode `reset`) and a rescan rarely helped; an unbound
+// function is the narrow case a rescan does fix, and only it is touched.
+const PCI_REPROBE_GRACE = 10;
+const PCI_REPROBE_BACKOFF = [ 10, 30, 90 ];
 
 // HOW A MODEM COMES BACK FROM ITS OWN REBOOT DEPENDS ON ITS BUS.
 //
@@ -51,6 +65,75 @@ export function firmware_reset_strands(bus)
 export function install(self, o)
 {
 	let log = o.log;
+
+	// effects of the PCI re-probe, injectable for the tests
+	let pfx = o.pci_fx ?? {
+		unbound: () => disc.pci_unbound_modems(),
+		bound: (bdf) => fs.readlink(sprintf('/sys/bus/pci/devices/%s/driver', bdf)) != null,
+		write: (p, v) => fs.writefile(p, v) != null,
+		timer: (ms, fn) => uloop.timer(ms, fn),
+		now: () => time(),
+	};
+	let reprobe = {};      // bdf -> { first, tries, next, gave_up, pending }
+
+	// called from the daemon's 10 s tick (daemon.uc); see PCI_REPROBE_GRACE
+	self.pci_reprobe_tick = function() {
+		let now = pfx.now();
+		let seen = {};
+
+		for (let d in pfx.unbound() ?? []) {
+			seen[d.bdf] = true;
+
+			let st = reprobe[d.bdf];
+
+			if (!st) {
+				st = reprobe[d.bdf] = { first: now, tries: 0, next: now + PCI_REPROBE_GRACE };
+				log('info', sprintf('PCI modem %s (%s) has no driver', d.bdf, d.id));
+			}
+
+			if (now < st.next)
+				continue;
+
+			if (st.tries >= length(PCI_REPROBE_BACKOFF)) {
+				if (!st.gave_up) {
+					st.gave_up = true;
+					log('warn', sprintf('PCI modem %s (%s) still has no driver after %d re-probes; leaving it (an unsupported device id, or a card that needs a power cycle)',
+						d.bdf, d.id, st.tries));
+				}
+
+				continue;
+			}
+
+			st.next = now + PCI_REPROBE_BACKOFF[st.tries];
+			st.tries++;
+			log('warn', sprintf('PCI modem %s (%s) has no driver (its probe failed): removing it and scanning the bus again (%d of %d)',
+				d.bdf, d.id, st.tries, length(PCI_REPROBE_BACKOFF)));
+
+			if (!pfx.write(sprintf('/sys/bus/pci/devices/%s/remove', d.bdf), '1')) {
+				log('warn', sprintf('PCI modem %s: remove failed', d.bdf));
+				continue;
+			}
+
+			// a second for the removal to settle before the scan
+			st.pending = true;
+			pfx.timer(1000, () => {
+				st.pending = false;
+				pfx.write('/sys/bus/pci/rescan', '1');
+			});
+		}
+
+		// Off the list. Forgotten only once it HAS its driver: between our
+		// remove and the rescan it is off the bus, and so is a card the rescan
+		// did not find again; forgetting either would give it a fresh grace
+		// and three more tries every time it came back, without end.
+		for (let bdf in keys(reprobe))
+			if (!seen[bdf] && !reprobe[bdf].pending && pfx.bound(bdf)) {
+				if (reprobe[bdf].tries)
+					log('info', sprintf('PCI modem %s has its driver now', bdf));
+
+				delete reprobe[bdf];
+			}
+	};
 	let check_modem = o.check_modem;
 	let board = o.board;
 	let board_gpio_ok = o.board_gpio_ok;
