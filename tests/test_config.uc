@@ -724,6 +724,21 @@ eq(r.contexts.wan.mux_id, 2, 'automux: parent context assigned free channel');
 ok(length(filter(r.warnings, (w) => index(w, 'auto-assigned mux id') >= 0)) == 1,
 	'automux: warning emitted');
 
+// an interface pulled into muxing by a sibling keeps the netdev netifd claims:
+// the autosetup interface (device wwand0, no mux_id) next to the IMS PDN that
+// `wwand-ims-setup` adds with mux_id auto. Its channel must be named wwand0 —
+// with no name the datapath made wwan0s1 and netifd failed to claim wwand0
+// (DEVICE_CLAIM_FAILED, HP EliteBook, T99W175, 2026-12-03)
+r = padopt({
+	network: {
+		wwmodem_auto: { '.type': 'wwand_modem', '.name': 'wwmodem_auto', device: '/dev/wwan0mbim0' },
+		wwan0: { '.type': 'interface', proto: 'wwand', modem: 'wwmodem_auto', device: 'wwand0', apn: 'a' },
+		wwims: { '.type': 'interface', proto: 'wwand', modem: 'wwmodem_auto', device: 'wwims', apn: 'ims', mux_id: 'auto' },
+	},
+});
+eq([ r.contexts.wwan0.muxed, r.contexts.wwan0.mux_link, r.contexts.wwims.mux_link ], [ true, 'wwand0', 'wwims' ],
+	'automux: a context pulled into muxing is claimed under its own device name');
+
 // `mux_id 'auto'` — MULTIPLE CONTEXTS ON ONE MODEM, which is the case that
 // decides the design. `auto` cannot resolve to a channel NUMBER where it is
 // parsed: resolve_mux() sees one interface, and two auto interfaces are two

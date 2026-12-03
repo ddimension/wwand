@@ -1547,6 +1547,14 @@ function validate(result)
 
 			if (!ctx.muxed) {
 				ctx.muxed = true;
+				// its channel is the netdev netifd claims, as for an interface
+				// that asked for muxing (assign_l3_names ran before this and
+				// named only those): without it the datapath fell back to its
+				// default child name (wwan0s1) while netifd waited for the
+				// interface's device (wwand0) — DEVICE_CLAIM_FAILED on the
+				// autosetup interface once `wwand-ims-setup` added a muxed IMS
+				// PDN beside it (HP EliteBook, T99W175, 2026-12-03)
+				ctx.mux_link ??= ctx.l3_name;
 				push(result.warnings, sprintf(
 					"interface %s: modem '%s' uses muxing, auto-assigned mux id %d", name, modem, id));
 			}
