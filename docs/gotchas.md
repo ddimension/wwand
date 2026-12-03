@@ -141,6 +141,29 @@ ACPI), `drivers/pci/pci-acpi.c:960-966` (`acpi` = `_RST` present), linux
 `hwops.firmware_reset_strands` and `modem_mbim` `self.reset`; guarded in
 `tests/test_modem_mbim` ("strands: …") and `tests/test_daemon`.
 
+### A PCIe modem is switched off when the host shuts down
+**Only if the platform can switch it, and on OpenWrt x86 that may not be the
+case.** A USB modem loses its power with the port. A PCIe/M.2 modem is fed by
+the board, and what cuts it is the platform's ACPI power resource for the slot
+(`_OFF`), not the modem's driver: `mhi-pci-generic` only stops MHI and puts the
+function into D3hot on shutdown, and MBIM's MS Host Shutdown (which wwand's init
+script sends, `host_shutdown`) only tells the modem to save its state — the
+power stays on either way. On an HP EliteBook 850 G7 the WWAN power resource
+(`\_SB.PCI0.RP03.PXP_`) switches through the embedded controller, and OpenWrt's
+x86 kernel is built without the EC driver: its `_OFF` then skips its whole body,
+the EC bit that cuts the slot (EC RAM 0xEA bit 2) is never set, and the modem
+runs on through `reboot` and `poweroff`. A modem that hung stays hung until the
+EC itself is reset — on the EliteBook by holding the power button for 30 s.
+The cure is a kernel with `CONFIG_ACPI_EC=y`, not anything wwand can send.
+
+*Evidence:* `drivers/bus/mhi/host/pci_generic.c:1500-1504` (`mhi_pci_shutdown`),
+linux 6.18.55; `# CONFIG_ACPI_EC is not set` in OpenWrt's
+`target/linux/generic/config-6.18` with no x86 override, read 2026-11-14 on
+SNAPSHOT r38189; HW-measured on the EliteBook with a Foxconn T99W175 that day
+(EC region not registered, `PXP._ON`/`_OFF` without effect, the hung modem back
+only after the 30-s power-off), and the 30-s press needed again after
+shutdowns (user, 2026-12-03).
+
 ### MBIM sessions are 802.1q VLANs on the modem's netdev
 **Only on `cdc_mbim`.** There the driver maps the VLAN id to the session id
 (`drivers/net/usb/cdc_mbim.c`), and wwand's `vlan` datapath builds on that.
