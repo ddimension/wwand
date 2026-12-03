@@ -469,6 +469,14 @@ bound to the usb-serial `option` driver. The GPIO / LED names are the kernel's
 (`ls /sys/class/gpio`, `ls /sys/class/leds`). `note` is free text — JSON has no
 comments, so put the evidence there or in the device's commit.
 
+`power_switch` is the other way to power a modem, for a board whose slot no
+GPIO switches: a kernel module's parameter (`/sys/module/<module>/parameters/
+<name>`, nothing else is accepted) that takes `off`, `on` and `cycle` and does
+the whole cycle itself. The daemon writes `cycle` (after `off_ms` beside it,
+when `repower_time` asks for an off time) and counts it as power control only
+while the parameter is readable, i.e. the module is loaded. The HP EliteBook
+850 G7's builtin profile uses `hp_wwan_unlock`'s `slot`.
+
 `leds` is one style entry or a **list** of them, for a panel with more than
 one kind of LED. Each entry names one of the styles in `board.uc`
 `LED_STYLES`:

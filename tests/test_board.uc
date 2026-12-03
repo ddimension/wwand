@@ -786,4 +786,31 @@ eq(length(reads), 0, 'id: a model id with a path in it reads no file');
 	eq(t.state('g:4g'), 255, 'sweep: ...and shows the technology once registered');
 }
 
+// --- the HP EliteBook: the slot switched by a kernel module's parameter -------
+{
+	const SW = '/sys/module/hp_wwan_unlock/parameters/slot';
+	let hf = mkfx({ [SW]: 'on' });
+	let hb = board.create({ id: 'hp-hp-elitebook-850-g7-notebook-pc', fx: hf, log: () => {} });
+	ok(hb.has_power, 'elitebook: has power control (the module switch)');
+	hb.init();
+	eq(hf.writes, [], 'elitebook: init leaves a slot that is on alone');
+	ok(hb.power_cycle(5000), 'elitebook: power_cycle asks for it');
+	eq(hf.writes, [ '/sys/module/hp_wwan_unlock/parameters/off_ms=5000', SW + '=cycle' ],
+		'elitebook: the off time first, then the cycle — the module does the rest');
+	hf = mkfx({ [SW]: 'off' });
+	board.create({ id: 'hp-hp-elitebook-850-g7-notebook-pc', fx: hf, log: () => {} }).init();
+	eq(hf.writes, [ SW + '=on' ], 'elitebook: init switches a slot that is off back on');
+	hf = mkfx({}, null, { [SW]: true });
+	hb = board.create({ id: 'hp-hp-elitebook-850-g7-notebook-pc', fx: hf, log: () => {} });
+	eq([ hb.has_power, hb.power_cycle() ], [ false, false ],
+		'elitebook: no module -> no power control reported, the ladder goes on');
+	hf = mkfx({ [SW]: 'on' }, null, { '/sys/module/hp_wwan_unlock/parameters/off_ms': true });
+	hb = board.create({ id: 'hp-hp-elitebook-850-g7-notebook-pc', fx: hf, log: () => {} });
+	eq([ hb.power_cycle(4000), hf.has(SW + '=cycle') ], [ false, false ],
+		'elitebook: the asked-for off time not set -> no cycle at a different one');
+	ok(board.validate_profile({ power_switch: '/etc/passwd' }) != null &&
+	   board.validate_profile({ power_switch: '/sys/module/x/parameters/../../y' }) != null,
+		'power_switch: only a module parameter path');
+}
+
 done('test_board');

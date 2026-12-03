@@ -669,6 +669,15 @@ const PROFILES = {
 	// `option` driver has no id for 2dee:4d57/4d58, so no ttyUSB appear and the
 	// NCM backend has no AT channel (modem stays ABSENT). Bind them via new_id.
 	// HW-verified on the v3.
+	// HP EliteBook 850 G7 (x86): no GPIO, the M.2 WWAN slot is switched through
+	// ACPI and the embedded controller, which only the board's kernel module
+	// can call (kmod-hp-elitebook-850-g7-wwan-unlock, its `slot` parameter:
+	// off | on | cycle; the module takes the modem off the PCI bus, makes sure
+	// the EC really cuts the power, and scans the bus once it is back). The id
+	// is OpenWrt x86's board.json model, from the DMI vendor and product.
+	'hp-hp-elitebook-850-g7-notebook-pc': {
+		power_switch: '/sys/module/hp_wwan_unlock/parameters/slot',
+	},
 	'cudy,lt300-v3': {
 		reset_gpio: '4g',
 		// the level at which the modem RUNS (see above: active low). Stating it
@@ -721,7 +730,7 @@ const PROFILES = {
 
 const PROFILE_KEYS = {
 	power_gpio: true, power_gpio_active_low: true, reset_gpio: true,
-	reset_run: true, option_ids: true, leds: true, note: true,
+	reset_run: true, option_ids: true, leds: true, note: true, power_switch: true,
 };
 
 // Check a profile from a board file. Returns null when it is usable, else the
@@ -762,6 +771,11 @@ export function validate_profile(p)
 
 	if (p.note != null && type(p.note) != 'string')
 		return 'note: must be text';
+
+	// a kernel module's parameter and nothing else: the daemon writes to it
+	if (p.power_switch != null && (type(p.power_switch) != 'string' ||
+	    !match(p.power_switch, /^\/sys\/module\/[A-Za-z0-9_]+\/parameters\/[A-Za-z0-9_]+$/)))
+		return sprintf('power_switch: not /sys/module/<module>/parameters/<name>: %J', p.power_switch);
 
 	if (p.leds != null) {
 		if (type(p.leds) == 'array' && !length(p.leds))
@@ -917,7 +931,12 @@ export function create(opts)
 		profile: profile,
 		// where the profile came from: a board file's path, 'builtin', or null
 		profile_source: found?.source,
-		has_power: profile?.power_gpio != null,
+		// a module switch counts only when the module is there: the profile
+		// names it, but a box without the module would otherwise report
+		// power control, and the recovery ladder would skip its other
+		// actions for a cycle that cannot happen
+		has_power: profile?.power_gpio != null ||
+			(profile?.power_switch != null && fx.read(profile.power_switch) != null),
 		// expose the signal->bars mapping so callers building an LED state don't
 		// need to import the module function separately
 		bars: bars_from_signal,
@@ -939,6 +958,13 @@ export function create(opts)
 			}
 		}
 
+		// a slot switched off (by a recovery that died with the daemon, or by
+		// hand) is switched on; one that is on or unknown is left alone
+		if (profile.power_switch && fx.read(profile.power_switch) == 'off') {
+			log('notice', sprintf('board %s: powering the modem slot on (%s)', id, profile.power_switch));
+			fx.write(profile.power_switch, 'on');
+		}
+
 		for (let ids in (profile.option_ids ?? []))
 			fx.write('/sys/module/option/drivers/usb-serial:option1/new_id', ids);
 	};
@@ -948,6 +974,23 @@ export function create(opts)
 	// a power GPIO exists (i.e. the cycle was initiated).
 	// `off_ms` optionally overrides the off duration (config `repower_time`).
 	self.power_cycle = function(off_ms) {
+		// a switch a kernel module provides: it does the whole cycle itself,
+		// the modem's removal from the bus and its rescan included, so this
+		// only asks for it (and for the off time, its `off_ms` parameter)
+		if (!profile?.power_gpio && profile?.power_switch) {
+			let sw = profile.power_switch;
+
+			// the caller asked for this off time (`repower_time`): not set,
+			// no cycle — the module's default would be a different one
+			if (off_ms > 0 && !fx.write(substr(sw, 0, rindex(sw, '/')) + '/off_ms', sprintf('%d', off_ms)))
+				return false;
+
+			log('err', sprintf('board %s: power-cycling the modem slot (%s)', id, sw));
+
+			// no module, or one that refused: nothing switched, say so
+			return !!fx.write(sw, 'cycle');
+		}
+
 		if (!profile?.power_gpio)
 			return false;
 
