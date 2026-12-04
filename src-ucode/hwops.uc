@@ -23,6 +23,42 @@ import * as disc from 'wwand.discovery';
 const PCI_REPROBE_GRACE = 10;
 const PCI_REPROBE_BACKOFF = [ 10, 30, 90 ];
 
+// AN MHI MODEM HELD IN ITS BOOTLOADER NEEDS A SOC RESET FIRST, AND NO HOST.
+//
+// mhi-pci-generic powers up only a device in PBL or mission mode, never in
+// SBL (MHI_POWER_UP_CAPABLE, drivers/bus/mhi/host/internal.h:77, 6.18.55), so
+// a modem that reached SBL before its probe — after an ACPI _RST, which the
+// PCI core tries first where the firmware has one — is refused ("SECONDARY
+// BOOTLOADER is not a valid EE for power on", probe -5), and it STAYS in SBL:
+// a remove and rescan, a driver bind minutes later, a warm reboot all find it
+// there. What brought it back: the MHI SoC reset request (bit 0 at 0xb0,
+// internal.h:15-16) written while NO driver was bound, and a probe 60 s
+// later, which found it in mission mode. The same reset with the failed
+// controller still bound ended in SBL again (T99W175 on the HP EliteBook,
+// three runs, 2026-12-04). A function that does not answer like an MHI
+// register block (all ones: a card that has not booted yet, the case above;
+// or another kind of modem) gets the plain remove and rescan.
+const MHIVER = 0x08;            // drivers/bus/mhi/common.h:15, 6.18.55
+const BHIOFF = 0x28;
+const MHI_SOC_RESET_REQ = 0xb0;
+const MHI_SOC_BOOT_WAIT = 60;
+
+// ...and the same modem while mhi-pci-generic STILL HOLDS it. A PCI reset
+// (the kernel's own recovery ends in one, pci_generic.c:1299, 6.18.55; so does
+// `echo 1 > reset`) keeps the driver bound when the power-up after it is
+// refused, so the function never shows up as unbound. Its execution
+// environment says it: BHI_EXECENV (BHI + 0x28, common.h:52) reads SBL (1;
+// enum mhi_ee_type, mhi.h:125) for good. A booting modem passes through SBL
+// too, so only one seen there for MHI_SBL_STUCK seconds in a row is released
+// (unbound), which hands it to the path above.
+const BHI_EXECENV = 0x28;
+const MHI_EE_SBL = 1;
+const MHI_SBL_STUCK = 30;
+const MHI_DRIVER = 'mhi-pci-generic';
+// the longest the re-probe holds the daemon's vanish escalation off: the SBL
+// wait, the SoC reset's boot and three tries with their pauses, with room
+const PCI_RECOVERING_MAX = 600;
+
 // HOW A MODEM COMES BACK FROM ITS OWN REBOOT DEPENDS ON ITS BUS.
 //
 // A USB modem leaves the bus and enumerates again by itself; nothing to do.
@@ -73,13 +109,148 @@ export function install(self, o)
 		write: (p, v) => fs.writefile(p, v) != null,
 		timer: (ms, fn) => uloop.timer(ms, fn),
 		now: () => time(),
+		// one 32-bit register in BAR0's first page (wwand_io pci_bar0_u32):
+		// read, or written and read back; null when it cannot be accessed
+		// (also on a wwand_io.so that predates the function)
+		// the functions mhi-pci-generic holds
+		mhi_bound: () => map(fs.glob(sprintf('/sys/bus/pci/drivers/%s/[0-9a-f]*:*', MHI_DRIVER)) ?? [],
+			(p) => fs.basename(p)),
+		bar0: (bdf, off, val) => {
+			let io = require('wwand_io');
+
+			if (type(io?.pci_bar0_u32) != 'function')
+				return null;
+
+			return (val == null) ? io.pci_bar0_u32(bdf, off) : io.pci_bar0_u32(bdf, off, val);
+		},
 	};
-	let reprobe = {};      // bdf -> { first, tries, next, gave_up, pending }
+	let reprobe = {};      // bdf -> { first, tries, next, gave_up, pending, soc }
+
+	// the re-probe's own timers (a remove, a rescan), kept so a daemon that
+	// stops does not touch the bus afterwards (cancel_reset_fallbacks)
+	let pci_timers = [];
+	let arm = (ms, fn) => {
+		let t;
+		t = pfx.timer(ms, () => {
+			pci_timers = filter(pci_timers, (x) => x !== t);
+			fn();
+		});
+
+		if (t != null)
+			push(pci_timers, t);
+	};
+
+	// BAR0 answers like an MHI register block: MHI major version 1, and a BHI
+	// offset inside the first page (0x100 on the T99W175). A card that reads
+	// all ones, or a modem of another kind, does not.
+	let is_mhi = (bdf) => {
+		let ver = pfx.bar0?.(bdf, MHIVER);
+		let bhi = pfx.bar0?.(bdf, BHIOFF);
+
+		// ...with room for BHI_EXECENV inside that page
+		return ver != null && (ver & 0xff00ffff) == 0x01000000 &&
+			bhi != null && bhi > 0 && bhi + BHI_EXECENV + 4 <= 0x1000 && !(bhi & 3);
+	};
+
+	let sbl_since = {};     // bdf -> first tick seen bound and in SBL
+
+	// the execution environment of an MHI function, null when it does not
+	// answer like one
+	// (read-only registers the driver polls itself, mhi_get_exec_env)
+	let mhi_ee = (bdf) => {
+		if (!is_mhi(bdf))
+			return null;
+
+		let bhi = pfx.bar0(bdf, BHIOFF);
+
+		return (bhi != null) ? pfx.bar0(bdf, bhi + BHI_EXECENV) : null;
+	};
+
+	// the SoC reset request; false when the register could not be written
+	let soc_reset = (bdf) => pfx.bar0(bdf, MHI_SOC_RESET_REQ, 1) != null;
+
+	let rescan_later = (st, bdf, secs) => {
+		st.pending = true;
+		arm(secs * 1000, () => {
+			if (!pfx.write(sprintf('/sys/bus/pci/devices/%s/remove', bdf), '1')) {
+				st.pending = false;
+				return;
+			}
+
+			arm(1000, () => {
+				st.pending = false;
+				pfx.write('/sys/bus/pci/rescan', '1');
+			});
+		});
+	};
+
+	// see MHI_SBL_STUCK: a bound function held in SBL is unbound, gets the SoC
+	// reset at once and its remove and rescan once it has booted. Done here
+	// rather than left to the unbound list below, which filters by class and
+	// might not list it; if the probe fails again it is listed there and
+	// continues with its next try.
+	let release_stuck = (now) => {
+		let bound = {};
+
+		for (let bdf in pfx.mhi_bound?.() ?? []) {
+			bound[bdf] = true;
+
+			if (mhi_ee(bdf) != MHI_EE_SBL) {
+				delete sbl_since[bdf];
+				continue;
+			}
+
+			sbl_since[bdf] ??= now;
+
+			if (now - sbl_since[bdf] < MHI_SBL_STUCK)
+				continue;
+
+			delete sbl_since[bdf];
+			log('warn', sprintf('PCI modem %s is held in its secondary bootloader for %d s and %s refuses it there: releasing it for a SoC reset',
+				bdf, MHI_SBL_STUCK, MHI_DRIVER));
+
+			if (!pfx.write(sprintf('/sys/bus/pci/drivers/%s/unbind', MHI_DRIVER), bdf)) {
+				log('warn', sprintf('PCI modem %s: unbind failed', bdf));
+				continue;
+			}
+
+			let st = reprobe[bdf] = { first: now, tries: 1, next: now + MHI_SOC_BOOT_WAIT + PCI_REPROBE_BACKOFF[0] };
+
+			if (!soc_reset(bdf)) {
+				log('warn', sprintf('PCI modem %s: the SoC reset could not be written; removing it and scanning the bus again', bdf));
+				rescan_later(st, bdf, 1);
+				continue;
+			}
+
+			log('warn', sprintf('PCI modem %s: SoC reset requested, re-probe in %d s', bdf, MHI_SOC_BOOT_WAIT));
+			rescan_later(st, bdf, MHI_SOC_BOOT_WAIT);
+		}
+
+		for (let bdf in keys(sbl_since))
+			if (!bound[bdf])
+				delete sbl_since[bdf];
+	};
+
+	// A PCI function this re-probe is working on, so the daemon's own
+	// escalation for a vanished modem (a board power cycle) waits for it: on
+	// the HP EliteBook that cycle leaves an SBL-held modem off the bus for good
+	// (2026-12-04), where the SoC reset brings it back. False once given up.
+	// Bounded by PCI_RECOVERING_MAX from the first sight, whatever the state
+	// says: a function that never reappears in either list must not hold
+	// that escalation off for good.
+	self.pci_recovering = function(bdf) {
+		let st = reprobe[bdf ?? ''];
+		let since = st?.first ?? sbl_since[bdf ?? ''];
+
+		return since != null && !st?.gave_up && pfx.now() - since < PCI_RECOVERING_MAX;
+	};
 
 	// called from the daemon's 10 s tick (daemon.uc); see PCI_REPROBE_GRACE
 	self.pci_reprobe_tick = function() {
 		let now = pfx.now();
 		let seen = {};
+
+		release_stuck(now);
 
 		for (let d in pfx.unbound() ?? []) {
 			seen[d.bdf] = true;
@@ -104,6 +275,22 @@ export function install(self, o)
 				continue;
 			}
 
+			// an MHI modem: the SoC reset first, with no driver bound, and the
+			// re-probe once it has booted (see MHI_SOC_BOOT_WAIT)
+			if (!st.soc && is_mhi(d.bdf)) {
+				st.soc = true;
+
+				if (soc_reset(d.bdf)) {
+					st.next = now + MHI_SOC_BOOT_WAIT;
+					log('warn', sprintf('PCI modem %s (%s) answers as an MHI device without a driver: SoC reset requested, re-probe in %d s',
+						d.bdf, d.id, MHI_SOC_BOOT_WAIT));
+					continue;
+				}
+
+				log('warn', sprintf('PCI modem %s: the SoC reset could not be written; re-probing without it', d.bdf));
+			}
+
+			st.soc = false;
 			st.next = now + PCI_REPROBE_BACKOFF[st.tries];
 			st.tries++;
 			log('warn', sprintf('PCI modem %s (%s) has no driver (its probe failed): removing it and scanning the bus again (%d of %d)',
@@ -116,7 +303,7 @@ export function install(self, o)
 
 			// a second for the removal to settle before the scan
 			st.pending = true;
-			pfx.timer(1000, () => {
+			arm(1000, () => {
 				st.pending = false;
 				pfx.write('/sys/bus/pci/rescan', '1');
 			});
@@ -149,6 +336,12 @@ export function install(self, o)
 			t?.cancel?.();
 
 		fallback_timers = {};
+
+		// ...and a pending PCI remove or rescan, likewise
+		for (let t in pci_timers)
+			t?.cancel?.();
+
+		pci_timers = [];
 	};
 
 	// How long a soft reset gets to take the modem off the bus before the line

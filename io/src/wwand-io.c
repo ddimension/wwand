@@ -35,6 +35,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/un.h>
@@ -1998,6 +2000,130 @@ qmit_syslog_close(uc_vm_t *vm, size_t nargs)
 }
 
 /*
+ * pci_bar0_u32(bdf, offset[, value]): read one 32-bit register in the first
+ * page of a PCI function's BAR0, or write `value` there and read it back (the
+ * read flushes the posted write). Returns the value read, null on failure
+ * (last_error says why).
+ *
+ * For the one register write a PCIe modem's recovery needs while NO driver is
+ * bound: the MHI SoC reset request (MHI_SOC_RESET_REQ_OFFSET 0xb0, bit 0,
+ * drivers/bus/mhi/host/internal.h:15-16, 6.18.55). The kernel offers it only
+ * as /sys/bus/mhi/devices/mhiN/soc_reset, which exists only while
+ * mhi-pci-generic holds the device — and the state it is needed in is the one
+ * where the probe failed and the driver let go (hwops.uc). ucode cannot map
+ * memory, hence this.
+ *
+ * Narrow on purpose: the path is built here from a strictly formed BDF (never
+ * taken from the caller), only resource0, only the first 4 KiB, only aligned
+ * 32-bit access. The function must have memory decoding on (it does after a
+ * failed probe: pci_disable_device() clears only bus mastering, pci.c, 6.18.55);
+ * without it every read is all ones, which the caller treats as "not MHI".
+ */
+static uc_value_t *
+qmit_pci_bar0_u32(uc_vm_t *vm, size_t nargs)
+{
+	uc_value_t *bdf = uc_fn_arg(0);
+	uc_value_t *off = uc_fn_arg(1);
+	uc_value_t *val = uc_fn_arg(2);
+	/* dddd:bb:dd.f, lower-case hex, the way sysfs names it */
+	static const char shape[] = "xxxx:xx:xx.f";
+	char path[96];
+	const char *b;
+	volatile uint32_t *regs;
+	struct stat st = { 0 };
+	int64_t o, v = 0;
+	uint32_t rd;
+	size_t i;
+	int fd;
+
+	last_errno = 0;
+
+	if (ucv_type(bdf) != UC_STRING || ucv_type(off) != UC_INTEGER ||
+	    (val && ucv_type(val) != UC_INTEGER)) {
+		last_errno = EINVAL;
+
+		return NULL;
+	}
+
+	b = ucv_string_get(bdf);
+
+	if (strlen(b) != sizeof(shape) - 1) {
+		last_errno = EINVAL;
+
+		return NULL;
+	}
+
+	for (i = 0; i < sizeof(shape) - 1; i++) {
+		bool ok = (shape[i] == 'x') ? ((b[i] >= '0' && b[i] <= '9') || (b[i] >= 'a' && b[i] <= 'f'))
+		        : (shape[i] == 'f') ? (b[i] >= '0' && b[i] <= '7')
+		        : (b[i] == shape[i]);
+
+		if (!ok) {
+			last_errno = EINVAL;
+
+			return NULL;
+		}
+	}
+
+	o = ucv_int64_get(off);
+
+	if (val)
+		v = ucv_int64_get(val);
+
+	if (o < 0 || o > 4092 || (o & 3) || v < 0 || v > 0xffffffffLL) {
+		last_errno = EINVAL;
+
+		return NULL;
+	}
+
+	snprintf(path, sizeof(path), "/sys/bus/pci/devices/%s/resource0", b);
+
+	fd = open(path, (val ? O_RDWR : O_RDONLY) | O_SYNC | O_CLOEXEC);
+
+	if (fd < 0) {
+		last_errno = errno;
+
+		return NULL;
+	}
+
+	/* the file's size is the BAR's: never touch past it */
+	if (fstat(fd, &st)) {
+		last_errno = errno;
+		close(fd);
+
+		return NULL;
+	}
+
+	if (st.st_size < o + 4) {
+		last_errno = ERANGE;
+		close(fd);
+
+		return NULL;
+	}
+
+	regs = mmap(NULL, 4096, val ? (PROT_READ | PROT_WRITE) : PROT_READ, MAP_SHARED, fd, 0);
+	close(fd);
+
+	if (regs == MAP_FAILED) {
+		last_errno = errno;
+
+		return NULL;
+	}
+
+	/* A device that is gone reads all ones here (a master abort), not a
+	 * fault. What could fault is a removal of THIS function between the mmap
+	 * and the access, which revokes the mapping; wwand's own removals run
+	 * after these calls return, in the same thread. */
+	if (val)
+		regs[o / 4] = (uint32_t)v;
+
+	rd = regs[o / 4];
+	munmap((void *)regs, 4096);
+
+	return ucv_int64_new(rd);
+}
+
+/*
  * set_iface_token(name, token): set (or clear) the IPv6 interface identifier
  * the kernel uses when it forms a SLAAC address from a received RA.
  *
@@ -2415,6 +2541,7 @@ static const uc_function_list_t global_fns[] = {
 	{ "rmnet_tx_aggr", qmit_rmnet_tx_aggr },
 	{ "rmnet_info",    qmit_rmnet_info },
 	{ "set_iface_token", qmit_set_iface_token },
+	{ "pci_bar0_u32",  qmit_pci_bar0_u32 },
 	{ "last_error",    qmit_last_error },
 	{ "syslog_open",   qmit_syslog_open },
 	{ "syslog_emit",   qmit_syslog_emit },

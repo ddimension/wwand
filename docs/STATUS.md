@@ -18,6 +18,18 @@ state buried at the top invites reading a months-old entry as present tense.
   in-source, runs nightly against upstream HEAD, and a red run on main or
   stable opens (or comments on) an issue "CI red on <branch>" that the next
   green run closes — it shows up in every issue round.
+- **An MHI modem held in its bootloader recovers by itself (2026-12-04).**
+  A PCI reset of the T99W175 on the HP EliteBook (ACPI `_RST` first) leaves
+  it in SBL, which mhi-pci-generic refuses, and only a deep power-off brought
+  it back. Measured: the MHI SoC reset with no driver bound and a probe 60 s
+  later does it. `hwops.uc` now unbinds a function held in SBL for 30 s,
+  requests the SoC reset through the new `wwand_io.pci_bar0_u32` and rescans
+  60 s later; the vanished-modem power cycle waits meanwhile. HW: the
+  EliteBook recovered in 105 s with no power cycle; the J3455 (FM350,
+  mtk_t7xx) is untouched (hwtest, no regression). Open: the module needs a
+  feed build to reach the boxes (hand-built x86 modules on both now, the
+  previous ones kept as `wwand_io.so.prev` / `.feed`); `reset_method bus`
+  is unmeasured and no longer needed for this.
 - **1.9.1 (2026-11-27):** tag `v1.9.1` on stable (2ddc494), fixes from
   main by `cherry-pick -x`: #88, #93, #94, #95, #96, #98, the ME906s MBIM
   refusal, the configured `option mtu`, `protocol 'ppp'` refused, the

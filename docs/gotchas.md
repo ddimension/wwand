@@ -157,6 +157,33 @@ cellular-class PCI function without a driver, three times at most
 not the firmware-reset case above: there `mtk_t7xx` stays bound, and a
 rescan rarely helped.
 
+### An MHI modem stuck in its bootloader comes back with a power cycle
+**Not on the HP EliteBook, and it needs no power cycle at all.** `mhi-pci-generic`
+powers a device up only from PBL or mission mode, never from SBL
+(`MHI_POWER_UP_CAPABLE`, `drivers/bus/mhi/host/internal.h:77`, 6.18.55). A PCI
+reset of the T99W175 there (the PCI core tries the slot's ACPI `_RST` first, and
+the driver's own recovery ends in `pci_try_reset_function()`) lets the modem
+reach SBL before the power-up 3 s later, which is refused ("SECONDARY
+BOOTLOADER is not a valid EE for power on"), and the modem stays in SBL: a
+remove and rescan, a driver bind minutes later and a warm reboot all find it
+there, and the EC power cycle of the slot (the board's `power_switch`) left it
+off the bus entirely. What brought it back, three times out of three: the MHI
+SoC reset request (bit 0 at BAR0 + 0xb0, `internal.h:15-16`) written while NO
+driver was bound, and a probe 60 s later, which found it in mission mode. The
+same SoC reset with the failed controller still bound (`/sys/bus/mhi/devices/mhi0/soc_reset`)
+ended in SBL again. wwand does this itself (`hwops.uc` `pci_reprobe_tick`: a
+bound function in SBL for 30 s is unbound; an unbound function that answers
+as MHI gets the SoC reset before the remove and rescan), and holds the vanished-modem
+power cycle off meanwhile (`hwops.uc` `pci_recovering`). An upstream patch that
+admits SBL as the starting state ("bus: mhi: host: allow SBL as initial EE",
+linux-arm-msm, 2023-05-30) was discussed but not merged.
+
+*Evidence:* T99W175 (105b:e0ab) on the HP EliteBook 850 G7, OpenWrt r0-22c74e2
+/ 6.18.66, 2026-12-04: `echo 1 > reset` → SBL in three runs; SoC reset bound →
+SBL; SoC reset unbound + bind after 60 s → "Power on setup success", MBIM up;
+wwand's own recovery: SBL at +0 s, released at +30 s, SoC reset, rescan at +90 s,
+both interfaces CONNECTED at +105 s, no power cycle.
+
 ### A PCIe modem is switched off when the host shuts down
 **Only if the platform can switch it, and on OpenWrt x86 that may not be the
 case.** A USB modem loses its power with the port. A PCIe/M.2 modem is fed by

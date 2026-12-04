@@ -4796,6 +4796,13 @@ export function create(opts)
 					if (!act)
 						continue;
 
+					// the PCI re-probe is bringing this modem back
+					// (hwops.uc pci_recovering): a power cycle now would
+					// cut it off mid-reset, and on the HP EliteBook leave
+					// it off the bus
+					if (entry.bus?.bus == 'pci' && self.pci_recovering?.(entry.bus.bdf))
+						continue;
+
 					let gone = now - entry.waiting_since;
 
 					if (act == 'reset') {
