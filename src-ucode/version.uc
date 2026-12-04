@@ -80,6 +80,43 @@ export function installed(prefix, fx)
 	return out;
 };
 
+// The packages the feed builds from THIS source tree (its wwand/Makefile,
+// one BuildPackage each; tools/check-packaging.py fails when the two differ).
+// They come out of one build with one version. Other wwand-* packages
+// (wwand-ims, wwand-lpac, the plugins) have their own sources and versions
+// and are not compared.
+export const SOURCE_PACKAGES = [
+	'wwand', 'wwand-qmi', 'wwand-mbim', 'wwand-ncm', 'wwand-mhi', 'wwand-qrtr',
+	'wwand-esim', 'wwand-gps', 'wwand-apntest',
+	'wwand-datapath-rmnet_nss', 'wwand-datapath-rmnet_nss_mhi',
+];
+
+// The installed packages of this source whose version is not the base
+// package's, as { '<pkg>': '<version>' }, or null when all agree (or the base
+// is not packaged — files deployed by hand have no version to compare).
+//
+// WHY THIS HAS TO BE LOUD. The feed's DEPENDS carry no version, so apk
+// accepts a base from one build next to a backend from another, and the
+// modules then call each other across an API that changed in between. That
+// does not fail cleanly: a modem.uc from one tree against the discovery.uc of
+// another stalled at open_at with no log line at all, and cost several rounds
+// of suspecting the new code (Chateau, 2026-08-30).
+export function mismatched(pkgs)
+{
+	let base = pkgs?.wwand;
+
+	if (base == null)
+		return null;
+
+	let out = {};
+
+	for (let p in SOURCE_PACKAGES)
+		if (pkgs[p] != null && pkgs[p] != base)
+			out[p] = pkgs[p];
+
+	return length(out) ? out : null;
+};
+
 // One line for the log: what this daemon is, and what it can drive.
 //
 // `loadable` is asked of the caller rather than probed here, because probing a

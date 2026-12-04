@@ -95,6 +95,42 @@ for (let i = 9; i <= 16; i++) push(acts2, rr.on_attempt());
 eq(acts2[0], 'retry', 'restart: attempt 9 retry (opmode already done)');
 eq(acts2[7], 'modem_reset', 'restart: attempt 16 modem_reset (next rung, not skipped)');
 
+// --- a different modem behind the same id ------------------------------------
+// The counters outlive a restart, keyed on the id: a replacement must not
+// escalate on the outage of the modem it replaced (note_identity).
+{
+	let ri = recovery.create({ id: 'swap', failreboot: 100, fx: fx, state_dir: '/state', log: silent });
+	ri.on_proto_success();
+	ri.note_identity('350000000000001');
+	for (let i = 1; i <= 17; i++) ri.on_attempt();   // opmode at 8, modem_reset at 16
+	eq(ri.counters.rung, 2, 'identity: two rungs fired for the first modem');
+
+	// the same modem after a restart keeps its outage
+	let rs = recovery.create({ id: 'swap', failreboot: 100, fx: fx, state_dir: '/state', log: silent });
+	rs.load();
+	eq(rs.counters.identity, '350000000000001', 'identity: restored with the counters');
+	let held = rs.counters;
+	rs.note_identity('350000000000001');
+	eq(rs.counters.attempts, 17, 'identity: the same IMEI keeps the outage');
+	eq(rs.counters.rung, 2, 'identity: ...and the fired rungs');
+
+	// another modem behind the id: fresh outage, arming kept
+	rs.note_identity('350000000000002');
+	eq(rs.counters.attempts, 0, 'identity: another IMEI starts the attempts fresh');
+	eq(rs.counters.rung, 0, 'identity: ...and no rung counts as fired');
+	eq(rs.counters.proto_errors, 0, 'identity: ...nor the protocol errors');
+	ok(rs.counters.proto_ok, 'identity: the arming stays (the answer came over this protocol)');
+	ok(held === rs.counters, 'identity: cleared in place (the modem holds the object)');
+	eq(rs.counters.identity, '350000000000002', 'identity: the new IMEI is recorded');
+	ok(index(fx.files['/state/swap.json'] ?? '', '350000000000002') >= 0, 'identity: ...and persisted');
+
+	// the first IMEI ever seen is only recorded, nothing is cleared
+	let rf = recovery.create({ id: 'first', failreboot: 100, fx: fx, state_dir: '/state', log: silent });
+	for (let i = 1; i <= 5; i++) rf.on_attempt();
+	rf.note_identity('350000000000003');
+	eq(rf.counters.attempts, 5, 'identity: the first IMEI clears nothing');
+}
+
 // legacy state file (no `rung` key) defaults the index from the attempt count
 fx.files['/state/legacy.json'] = '{ "attempts": 23, "proto_errors": 0 }';
 let rl = recovery.create({ id: 'legacy', failreboot: 100, fx: fx, state_dir: '/state', log: silent });

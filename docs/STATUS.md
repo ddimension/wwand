@@ -919,33 +919,25 @@ place to check. One line each, with its opening sentence:
   with a request in flight. The worst of the family are writes that outlive their
   modem: a slot switch, an NV profile write, a network-selection write. Raised in
   review 2026-08-30, primitive closed 2026-08-31.
-- **TODO — recovery state has no identity boundary.** The counters, `proto_ok`
-  included, are keyed on the modem *id* and persist across daemon restarts
-  within a boot (tmpfs). Swap the physical modem behind that id and the
-  replacement inherits the arming the previous one earned. There is no sound
-  fix without evidence: a modem at that id which never answers is
-  indistinguishable from the same modem gone silent, which is precisely the case
-  the hardware rungs exist for — so refusing to inherit would disarm the wedged
-  modem this feature was built for. The IMEI does not *fully* close the window
-  either, since it only arrives after the modem has answered, by which point the
-  replacement has earned its own arming anyway — but it is not useless: once a
-  replacement IS detected, the inherited attempts/rung/proto-error counters are
-  the previous modem's outage and should be reset rather than escalated on. The
-  USB **iSerial** is the better lever, because this tree already reads it
-  pre-open (`discovery.resolve_modem_device`), so for hardware that exposes a
-  stable one the boundary can be closed opportunistically. Recorded because it
-  is a real narrowing of the invariant ("a modem at this id answered", not "this
-  modem answered"), and because the partial fixes are worth more than the
-  absolute framing suggested. Raised in review, 2026-08-30.
-- **TODO — nothing catches a mismatched split-package install.** The ucode tree
-  ships as a base package plus per-backend ones, and the feed's DEPENDS carry no
-  version. A base from one release running backends from another fails the way
-  a partial deploy did here on 2026-08-30: HEAD's `modem.uc` against r49's
-  `discovery.uc` stalled at `open_at` with **no log line at all**, which cost
-  several rounds of suspecting the new code. Worth an exact-version DEPENDS in
-  the feed, or a fail-loud internal API version constant checked at start-up —
-  the point being that it must be loud, since the silent stall is the whole
-  problem. Raised in review, 2026-08-30.
+- **DONE (2026-12-04) — a different modem behind the same id starts with
+  its own outage.** The counters are keyed on the modem id and persist across
+  daemon restarts within a boot, so a swapped-in modem inherited the attempts,
+  fired rungs and protocol errors of the one it replaced. `recovery.uc
+  note_identity` now records the IMEI with the counters (from `modem_common.uc
+  check_identity`, all three backends) and clears the outage when a different
+  one answers; the arming stays, since that answer came over the selected
+  protocol. What stays open by nature: before the replacement answers it is
+  indistinguishable from the old modem gone silent, which is the case the
+  hardware rungs exist for, so nothing can be cleared earlier. A modem refused
+  by a pinned `option imei` clears nothing.
+- **DONE (2026-12-04) — a mismatched split-package install is said at start-up.**
+  `version.uc mismatched` compares every installed package built from this
+  source (`SOURCE_PACKAGES`; `tools/check-packaging.py` fails when the feed
+  Makefile builds one the list lacks) against the base package's version, and
+  `main.uc` logs a difference at error level; status `globals.install_mismatch`
+  and `wwandctl status` (`INSTALL` line) keep it visible. Files deployed by
+  hand have no package version and are not compared. The feed's DEPENDS still
+  carry no version.
 - **DONE (2026-08-31) — the NCM/AT backend accepts a `cdc-wdm` as its AT port.**
   On a `huawei_cdc_ncm` modem the AT channel IS `/dev/cdc-wdm0` (the driver
   registers a cdc-wdm carrying AT alongside its NCM datapath), and wwand only

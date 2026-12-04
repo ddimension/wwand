@@ -66,4 +66,24 @@ let b4 = version.banner({ wwand: 'A-r1' }, [ ], []);
 ok(index(b4, 'NONE') > 0, 'banner: no backend installed is stated, not implied');
 ok(index(b4, 'wwand-qmi') > 0, 'banner: ...and it says what to install');
 
+// --- a partial upgrade ------------------------------------------------------
+
+eq(version.mismatched({ wwand: 'A-r1', 'wwand-qmi': 'A-r1', 'wwand-mbim': 'A-r1' }), null,
+	'mismatched: one version everywhere is no mismatch');
+
+let mm = version.mismatched({ wwand: 'A-r49', 'wwand-qmi': 'A-r28', 'wwand-mbim': 'A-r49',
+	'wwand-datapath-rmnet_nss_mhi': 'A-r28' });
+eq(mm?.['wwand-qmi'], 'A-r28', 'mismatched: a backend at another build is named');
+eq(mm?.['wwand-datapath-rmnet_nss_mhi'], 'A-r28', 'mismatched: so is a datapath add-on');
+eq(mm?.['wwand-mbim'], null, 'mismatched: a package at the base version is not');
+
+// other sources have their own versions: never compared
+eq(version.mismatched({ wwand: 'A-r1', 'wwand-ims': '0.2.0_pre26-r1', 'wwand-lpac': '2.3.0-r5',
+	'wwand-ipa': '0.2.0-r1' }), null,
+	'mismatched: packages of other sources are not compared');
+
+// files deployed by hand: no base version to compare against
+eq(version.mismatched({ 'wwand-qmi': 'A-r28' }), null,
+	'mismatched: an unpackaged base compares nothing');
+
 done('test_version');

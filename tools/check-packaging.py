@@ -475,6 +475,18 @@ def main():
         fail('%s exists in the source but NO package installs it '
              '(it would ship in the tarball and land nowhere)' % f)
 
+    # --- version.uc SOURCE_PACKAGES: the packages a partial upgrade is checked
+    # across. A package the Makefile builds and the list lacks would never be
+    # compared; one the list names and no Makefile builds is harmless (the
+    # upstream Makefile builds fewer: no wwand-apntest), so only the first fails.
+    vsrc = read_source_file('src-ucode/version.uc', args.root, args.tarball) or ''
+    m = re.search(r'SOURCE_PACKAGES\s*=\s*\[(.*?)\]', vsrc, re.S)
+    listed_pkgs = set(re.findall(r"'([a-z0-9_-]+)'", m.group(1))) if m else set()
+    built = set(re.findall(r'BuildPackage,([a-z0-9_-]+)\)', mk))
+    for p in sorted(built - listed_pkgs):
+        fail('the Makefile builds %s, which version.uc SOURCE_PACKAGES does not '
+             'list (a partial upgrade of it would go unnoticed)' % p)
+
     if not bad:
         print('ok: %s owns every .uc exactly once and all %d files/ paths resolve'
               % (os.path.basename(os.path.dirname(args.makefile)), len(refs)))

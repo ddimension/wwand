@@ -772,11 +772,17 @@ export function check_identity(self, o)
 	if (got != null && got != '')
 		o.emit('identity', { imei: got, serial: self.config?.serial, model: self.info?.model });
 
-	if (!want || got == null || got == '')
-		return true;
+	if (!want || got == null || got == '' || imei_key(want) == imei_key(got)) {
+		// a different modem behind the same id starts with its own outage
+		// counters, not the previous one's (recovery.uc note_identity) — and
+		// only one this id accepts: a wrong modem refused below must not wipe
+		// the outage of the right one. The 14-digit key, as compared above:
+		// an IMEI and an IMEISV of one modem are one modem.
+		if (got != null && got != '')
+			self.recovery?.note_identity?.(imei_key(got));
 
-	if (imei_key(want) == imei_key(got))
 		return true;
+	}
 
 	o.log('err', sprintf('identity mismatch: configured IMEI %s, modem reports %s — not binding this modem',
 		want, got));

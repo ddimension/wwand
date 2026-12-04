@@ -168,7 +168,10 @@ export function create(opts)
 		// that resets the CARD may fire — see hold_for_card() below.
 		counters: { attempts: 0, proto_errors: 0, rung: 0, proto_hw: 0,
 		            proto_hw_base: 0, proto_ok: 0, proto_name: null,
-		            unarmed_reset: 0, outage_since: 0, card_hold_until: 0 },
+		            unarmed_reset: 0, outage_since: 0, card_hold_until: 0,
+		            // the IMEI the counters belong to (note_identity), null
+		            // until the modem has told us
+		            identity: null },
 		// set by revoke_arming(): no path may grant the permission any more.
 		// Not persisted — it is re-derived from the config on every build.
 		arm_blocked: false,
@@ -188,6 +191,11 @@ export function create(opts)
 		let ch = match(data, /"card_hold_until": *([0-9]+)/);
 
 		self.counters.card_hold_until = ch ? +ch[1] : 0;
+
+		// also outside it: recorded at the first answer, before any failure
+		let idn = match(data, /"identity": *"([0-9A-Za-z]+)"/);
+
+		self.counters.identity = idn ? idn[1] : null;
 
 		// we write this file ourselves; extract via match() because ucode's
 		// json() throws uncatchably on corrupt input
@@ -529,6 +537,46 @@ export function create(opts)
 
 		self.counters.proto_name = name;
 		clear_proto_ladder();
+		self.persist();
+	};
+
+	// The modem behind this id told us its IMEI (modem_common check_identity).
+	// The counters are keyed on the modem's config id and outlive a daemon
+	// restart, so a modem swapped in behind the same id inherits the outage of
+	// the one it replaced: its attempts, the rungs already fired, the protocol
+	// errors — and escalates on a failure history that is not its own.
+	//
+	// Only a DIFFERENT IMEI clears them; the first one is just recorded. This
+	// cannot close the window before the replacement answers — a modem that
+	// never answers is indistinguishable from the old one gone silent, which is
+	// the case the hardware rungs exist for — so it acts only once the new one
+	// has answered. The arming (proto_ok) stays: that answer came over the
+	// selected protocol, which is what proto_ok records.
+	self.note_identity = function(imei) {
+		if (imei == null || imei == '' || self.counters.identity == imei)
+			return;
+
+		let before = self.counters.identity;
+
+		self.counters.identity = imei;
+
+		if (before != null) {
+			let c = self.counters;
+
+			if (c.attempts || c.rung || c.proto_errors || c.proto_hw || c.unarmed_reset || c.outage_since)
+				log('notice', sprintf('another modem behind this id (IMEI changed): its recovery state starts fresh (was attempts %d, rung %d, proto_errors %d)',
+					c.attempts, c.rung, c.proto_errors));
+
+			// in place: the modem holds this very object as self.counters
+			c.attempts = 0;
+			c.rung = 0;
+			c.unarmed_reset = 0;
+			c.outage_since = 0;
+			c.proto_errors = 0;
+			c.proto_hw = 0;
+			c.proto_hw_base = 0;
+		}
+
 		self.persist();
 	};
 

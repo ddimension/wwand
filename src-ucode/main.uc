@@ -248,7 +248,18 @@ function run_daemon()
 	let have_be = filter([ 'qmi', 'mbim', 'ncm' ],
 		(b) => fs.access(sprintf('/usr/share/ucode/wwand/%s_lazy.uc', b)) == true);
 
-	logmod.notice('%s', versionmod.banner(versionmod.installed('wwand'), have_be, []));
+	let pkgs = versionmod.installed('wwand');
+
+	logmod.notice('%s', versionmod.banner(pkgs, have_be, []));
+
+	// a partial upgrade, said at error level and kept in status: what it
+	// breaks later breaks without a log line (version.uc mismatched)
+	let install_mismatch = versionmod.mismatched(pkgs);
+
+	if (install_mismatch)
+		logmod.err('install: packages from different builds: wwand %s, %s — upgrade them together (apk upgrade wwand %s)',
+			pkgs.wwand, join(', ', map(sort(keys(install_mismatch)), (p) => sprintf('%s %s', p, install_mismatch[p]))),
+			join(' ', sort(keys(install_mismatch))));
 
 	for (let w in parsed.warnings)
 		logmod.warning('config: %s', w);
@@ -305,6 +316,7 @@ function run_daemon()
 		// operational timing from global config (re-read live on reload)
 		timing: { hold_max_ms: (parsed.globals.hold_max ?? 90) * 1000,
 		          failed_min_gap: parsed.globals.failed_min_gap ?? 30 },
+		install_mismatch: install_mismatch,
 		deps: depsmod.create({
 			conn: conn, datapath_fx: datapath_fx, netifd_cb: netifd_cb,
 			autosetup_mux_id: autosetup_mux_id,
