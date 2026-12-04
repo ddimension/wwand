@@ -12,6 +12,11 @@ on:
     paths-ignore: ['**.md']
   pull_request:
   workflow_dispatch:
+  # Nightly, against the then-current upstream libubox/ubus/uci/ucode: they
+  # are cloned at HEAD, so an upstream change can break this job with no push
+  # here at all — and did, unseen for five days (libubox 1844187, 2026-11-27).
+  schedule:
+    - cron: '17 3 * * *'
 
 jobs:
   tests:
@@ -134,3 +139,43 @@ jobs:
             echo "  $f"
             python3 -m json.tool "$f" > /dev/null
           done
+
+  # A red run on main or stable opens an issue (or comments on the open one),
+  # and the next green run closes it. GitHub's own failure mail goes to whoever
+  # pushed or last edited the schedule and is easy to miss; an open issue shows
+  # up in every issue round. Pull requests report on the PR itself.
+  report:
+    needs: [tests, shell-lint]
+    if: always() && github.event_name != 'pull_request' && (github.ref_name == 'main' || github.ref_name == 'stable')
+    runs-on: ubuntu-latest
+    # one report at a time per branch: two red runs at once would both find no
+    # open issue and open two
+    concurrency:
+      group: ci-report-${{ github.ref_name }}
+      cancel-in-progress: false
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: "CI red on ${{ github.ref_name }}"
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      # red on a failure; green only when every job succeeded — a cancelled
+      # or skipped run says nothing either way and leaves the issue as it is
+      RED: ${{ contains(needs.*.result, 'failure') }}
+      GREEN: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}
+    steps:
+      - name: Open, update or close the CI issue
+        run: |
+          num=$(gh issue list --state open --search "\"$TITLE\" in:title" \
+                --json number,title --jq "map(select(.title == env.TITLE))[0].number // empty")
+          if [ "$RED" = true ]; then
+            msg="${{ github.event_name }} run on \`${{ github.sha }}\` failed: $RUN"
+            if [ -n "$num" ]; then
+              gh issue comment "$num" --body "$msg"
+            else
+              gh issue create --title "$TITLE" --body "$msg"
+            fi
+          elif [ "$GREEN" = true ] && [ -n "$num" ]; then
+            gh issue close "$num" --comment "Green again: $RUN"
+          fi

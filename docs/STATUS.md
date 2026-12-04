@@ -11,6 +11,13 @@ state buried at the top invites reading a months-old entry as present tense.
 
 ## Open threads (2026-11-27) — where the next session picks up
 
+- **CI watches itself (2026-12-04).** The host build broke on an upstream
+  libubox change (1844187, 2026-11-27: `libubox.pc` configured into the build
+  tree, installed from the source tree) and every run from 2026-11-30 tested
+  nothing, unnoticed for five days. The CI now builds the host libraries
+  in-source, runs nightly against upstream HEAD, and a red run on main or
+  stable opens (or comments on) an issue "CI red on <branch>" that the next
+  green run closes — it shows up in every issue round.
 - **1.9.1 (2026-11-27):** tag `v1.9.1` on stable (2ddc494), fixes from
   main by `cherry-pick -x`: #88, #93, #94, #95, #96, #98, the ME906s MBIM
   refusal, the configured `option mtu`, `protocol 'ppp'` refused, the
