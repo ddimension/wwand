@@ -29,14 +29,21 @@ jobs:
           set -e
           PREFIX="$HOME/.local"
           mkdir -p "$PREFIX"
+          # In-source, the way OpenWrt builds these packages (cmake.mk:18,
+          # CMAKE_BINARY_DIR = PKG_BUILD_DIR without a CMAKE_BINARY_SUBDIR,
+          # which libubox/ubus do not set; openwrt f91237f4bd): libubox
+          # installs its libubox.pc from the SOURCE directory while
+          # CONFIGURE_FILE writes it into the BUILD directory, so an
+          # out-of-source build fails at install ("file INSTALL cannot find
+          # .../libubox.pc"; libubox CMakeLists.txt, 1844187, 2026-11-27).
           build() { # name url cmakeflags...
             repo="$1"; url="$2"; shift 2
             git clone -q --depth 1 "$url" "/tmp/$repo"
-            cmake -S "/tmp/$repo" -B "/tmp/$repo/build" \
+            cmake -S "/tmp/$repo" -B "/tmp/$repo" \
               -DCMAKE_INSTALL_PREFIX="$PREFIX" -DCMAKE_PREFIX_PATH="$PREFIX" \
               -DCMAKE_BUILD_TYPE=Release "$@" > /dev/null
-            cmake --build "/tmp/$repo/build" -j"$(nproc)" > /dev/null
-            cmake --install "/tmp/$repo/build" > /dev/null
+            cmake --build "/tmp/$repo" -j"$(nproc)" > /dev/null
+            cmake --install "/tmp/$repo" > /dev/null
           }
           # libubox/ubus/uci have no GitHub mirror — clone from
           # git.openwrt.org; the ucode upstream lives at ucode-lang/ucode
@@ -54,7 +61,7 @@ jobs:
                 -DRTNL_SUPPORT=OFF -DRESOLV_SUPPORT=OFF
           # run_tests.sh looks for ubusd at ~/.local/sbin
           mkdir -p "$PREFIX/sbin"
-          [ -x "$PREFIX/sbin/ubusd" ] || cp /tmp/ubus/build/ubusd "$PREFIX/sbin/"
+          [ -x "$PREFIX/sbin/ubusd" ] || cp /tmp/ubus/ubusd "$PREFIX/sbin/"
 
       - name: Build wwand_io.so (host)
         run: |
