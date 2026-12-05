@@ -3476,7 +3476,17 @@ core knowing them by name (`plugins.uc`). A plugin is a plain script at
   one. This is the plugin card-identity interface; entering a PIN for such
   a card is the plugin's business, not the core's.
 - **ubus:** `modem_plugin` reaches `ops`; `modem_plugin_status` reaches only
-  `read_ops`. An op that throws is answered `plugin_failed` (with `plugin`,
+  `read_ops`. A call from a LuCI login (it carries `ubus_rpc_session`) is
+  also checked with rpcd under a scope of wwand's own — scope
+  `wwand-plugin`, object the plugin's name, function `write` (or `read` for
+  the twin) — and refused `permission_denied` without it. rpcd grants
+  methods, not arguments, so a role granted `modem_plugin` for one plugin's
+  page reached every op of every installed plugin. A plugin's LuCI ACL
+  therefore grants itself in both blocks:
+  `"wwand-plugin": [ "<name>" ]` next to its `"ubus"` entry. A call without
+  a session (root over ubus, `wwandctl`) is not asked. Ops get a fifth
+  argument `ctx { session }`: an op that takes a file path confines it for
+  a login (wwand-ims and wwand-ipa: `/tmp/wwand/`). An op that throws is answered `plugin_failed` (with `plugin`,
   `op`, `detail`) and logged; unguarded, a throw in the ubus handler ends
   the daemon's event loop (ucode lib/ubus.c :2610-2614, dfc64d4). What an op
   throws later, from its own callbacks, the core cannot catch: check ubus

@@ -41,7 +41,9 @@
 //       sms_send(ref, ext, number, text, cb),  // -> true when it sends this
 //                                       //    modem's SMS itself (SMS over
 //                                       //    IMS); cb(err, { parts, ... })
-//       ops: { <op>: (ref, ext, args, cb) },   // ubus modem_plugin
+//       ops: { <op>: (ref, ext, args, cb, ctx) },   // ubus modem_plugin;
+//                                              // ctx.session: a LuCI login
+//                                              // called (confine its paths)
 //       read_ops: [ 'status', ... ],           // ...and which of them the
 //                                              // read-only twin may call
 //     } }
@@ -421,8 +423,11 @@ export function install(self, o)
 	};
 
 	// ubus modem_plugin { modem, plugin, op, args } — and the read-only twin,
-	// which passes read_only and may only reach a plugin's read_ops
-	self.modem_plugin = function(ref, plugin, op, args, cb, read_only) {
+	// which passes read_only and may only reach a plugin's read_ops.
+	// ctx { session }: the call came from a LuCI login (ubus.uc has already
+	// checked that it may reach this plugin). An op that takes a file path
+	// confines it for such a caller: a login is not root, a ubus call is.
+	self.modem_plugin = function(ref, plugin, op, args, cb, read_only, ctx) {
 		let p = filter(active(), (x) => x.name == plugin)[0];
 
 		if (!p)
@@ -449,7 +454,7 @@ export function install(self, o)
 		// cannot catch — client.request answers the commonest cause, a value
 		// the schema cannot carry, as an error instead.
 		try {
-			fn(ref, ext_of(ref), args ?? {}, cb);
+			fn(ref, ext_of(ref), args ?? {}, cb, { session: !!ctx?.session });
 		}
 		catch (e) {
 			log('warn', sprintf('plugin %s: op %s failed (%s)', p.name, op, e));

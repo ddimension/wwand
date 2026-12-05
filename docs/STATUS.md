@@ -18,6 +18,19 @@ state buried at the top invites reading a months-old entry as present tense.
   in-source, runs nightly against upstream HEAD, and a red run on main or
   stable opens (or comments on) an issue "CI red on <branch>" that the next
   green run closes — it shows up in every issue round.
+- **Audit of the rpcd/ubus permissions (2026-12-05).** `modem_plugin` is
+  one method for every plugin and rpcd grants methods, not arguments: the
+  eSIM-transfer, IPA and remote-SIM roles each reached every plugin's ops,
+  among them wwand-ims `mbn_load`/`mbn_read` (any root file in, any path
+  out). A call that carries a LuCI session is now checked with rpcd under
+  scope `wwand-plugin` (object = plugin, read/write) and ops get
+  `ctx.session`; each plugin's ACL grants only itself, and ims/ipa confine
+  a login's paths to `/tmp/wwand/`. wwand-ims's read role no longer reads
+  `/etc/config/wwand_ims` (SIP passwords): settings are a role of their
+  own. HW (NR7101): a session holding the eSIM-transfer grants is refused
+  for ims and reaches esim_transfer; root without a session is unchanged.
+  Left open: luci-app-wwand-rsim's `exec` patterns take free arguments
+  (no shell, but the remote-SIM test can be pointed at any host).
 - **Audit of the plugin boundary (2026-12-05).** plugins.uc, its use in
   the daemon and ubus, and the ops of wwand-ims and wwand-ipa. An exception
   in a ubus handler ends uloop (ucode lib/ubus.c, no `ubus.ex_handler`

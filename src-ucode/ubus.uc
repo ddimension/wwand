@@ -64,6 +64,29 @@ let ok_sync = (r) => (r?.error ? { ok: false, ...r } : { ok: true, ...(r ?? {}) 
 
 export function publish(conn, daemon, log)
 {
+	// Which plugin a LuCI session may reach. modem_plugin is one method for
+	// every plugin, and rpcd grants methods, not arguments: a role granted it
+	// for one plugin's page reached every op of every installed plugin — a
+	// remote-SIM page reached wwand-ims's mbn_load/mbn_read, which read and
+	// write any path as root. So a call that carries a session is also asked
+	// of rpcd under a scope of wwand's own: scope "wwand-plugin", object the
+	// plugin's name, function "read" or "write". A plugin's ACL file grants
+	// it as `"wwand-plugin": [ "<name>" ]` in its read and write blocks
+	// (rpcd loads any scope name, session.c rpc_login_setup_acl_scope,
+	// rpcd 28faf640). A call without a session is root's (ubus, wwandctl)
+	// and passes. null, or the error reply.
+	let plugin_denied = (sid, plugin, fn) => {
+		if (!length(sid ?? ''))
+			return null;
+
+		let r = conn.call('session', 'access', { ubus_rpc_session: sid, scope: 'wwand-plugin',
+			object: plugin ?? '', function: fn });
+
+		return r?.access ? null : { ok: false, error: 'permission_denied',
+			detail: sprintf('this login may not %s plugin %s (rpcd scope wwand-plugin)',
+				fn == 'read' ? 'read' : 'use', plugin ?? '') };
+	};
+
 	let obj = conn.publish('wwand', {
 		status: {
 			args: { ubus_rpc_session: '' },
@@ -306,9 +329,14 @@ export function publish(conn, daemon, log)
 		// business, and some change the card.
 		modem_plugin: {
 			args: { modem: '', plugin: '', op: '', args: {}, ubus_rpc_session: '' },
-			call: (req) => defer(req, (reply) =>
+			call: (req) => defer(req, (reply) => {
+				let no = plugin_denied(req.args.ubus_rpc_session, req.args.plugin, 'write');
+				if (no)
+					return reply(no);
 				daemon.modem_plugin(req.args.modem, req.args.plugin, req.args.op || 'status',
-					req.args.args, ok_reply(reply), false)),
+					req.args.args, ok_reply(reply), false,
+					{ session: !!length(req.args.ubus_rpc_session ?? '') });
+			}),
 		},
 
 		// its READ-ONLY twin, for the reason given at modem_esim_profiles above
@@ -316,9 +344,13 @@ export function publish(conn, daemon, log)
 		// lists as read_ops
 		modem_plugin_status: {
 			args: { modem: '', plugin: '', op: '', ubus_rpc_session: '' },
-			call: (req) => defer(req, (reply) =>
+			call: (req) => defer(req, (reply) => {
+				let no = plugin_denied(req.args.ubus_rpc_session, req.args.plugin, 'read');
+				if (no)
+					return reply(no);
 				daemon.modem_plugin(req.args.modem, req.args.plugin, req.args.op || 'status',
-					{}, ok_reply(reply), true)),
+					{}, ok_reply(reply), true, { session: !!length(req.args.ubus_rpc_session ?? '') });
+			}),
 		},
 
 		// a text command over the modem's Intel USB Profile service
