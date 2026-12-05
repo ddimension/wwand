@@ -364,6 +364,10 @@ nl_talk(struct nlmsghdr *nlh, uint16_t reply_type, void *reply, size_t reply_len
 
 out:
 	close(fd);
+	/* an ERROR answer echoes the whole request (no NETLINK_CAP_ACK here;
+	 * af_netlink.c netlink_ack :2485-2486, linux 6.18.55), so after a
+	 * refused sa_add this buffer holds the SA's keys: see x_sa_add */
+	explicit_bzero(buf, sizeof(buf));
 	return ok;
 }
 
@@ -519,7 +523,7 @@ x_sa_add(uc_vm_t *vm, size_t nargs)
 	struct nlmsghdr *nlh;
 	uint16_t family = 0;
 	uint32_t spi, rw = 0;
-	bool update = ucv_is_truish(field(args, "update"));
+	bool update = ucv_is_truish(field(args, "update")), ok;
 
 	set_error(0, NULL);
 
@@ -550,12 +554,21 @@ x_sa_add(uc_vm_t *vm, size_t nargs)
 	sa->replay_window = rw > 255 ? 255 : (uint8_t)rw;
 	lifetime_inf(&sa->lft);
 
+	/* The request carries the integrity and cipher keys (from the USIM's
+	 * IK/CK): cleared before the frame is left, so they do not linger in
+	 * stack memory the next native call reuses. explicit_bzero, as a memset
+	 * of a buffer that dies here may be optimised away. */
 	if (!put_auth(nlh, field(args, "auth")) ||
 	    !put_enc(nlh, field(args, "enc")) ||
-	    !put_if_id(nlh, args))
+	    !put_if_id(nlh, args)) {
+		explicit_bzero(buf, sizeof(buf));
 		return NULL;
+	}
 
-	return nl_talk(nlh, 0, NULL, 0) ? ucv_boolean_new(true) : NULL;
+	ok = nl_talk(nlh, 0, NULL, 0);
+	explicit_bzero(buf, sizeof(buf));
+
+	return ok ? ucv_boolean_new(true) : NULL;
 }
 
 static uc_value_t *

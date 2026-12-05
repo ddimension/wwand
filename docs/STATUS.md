@@ -1,7 +1,7 @@
 # wwand — current state
 
 _State of 2026-11-27: stable **v1.9.1** (tagged; feed stable pins it, not released yet — the last feed release 2026.11.16 is 1.9.0), main **v1.10.0-dev**.
-69 host suites, all green (`cd tests && sh run_tests.sh` — it prints the count,
+72 host suites, all green (`cd tests && sh run_tests.sh` — it prints the count,
 which moves too often to be worth repeating here)._
 
 This file describes **what is true now**. The dated log of how it got here is
@@ -18,6 +18,17 @@ state buried at the top invites reading a months-old entry as present tense.
   in-source, runs nightly against upstream HEAD, and a red run on main or
   stable opens (or comments on) an issue "CI red on <branch>" that the next
   green run closes — it shows up in every issue round.
+- **Audit of the native module (2026-12-05).** `wwand-io.c` and
+  `wwand-xfrm.c` read in full; three fixes. A spawned command no longer
+  inherits the daemon's ignored SIGPIPE (uloop ignores it, and an ignored
+  signal survives execve — the eSIM bridge's shell and lpac ran on after
+  their stdout was closed; `test_io_spawn`). `qdiscover` takes only whole
+  packets from the QRTR name server. `sa_add` clears the IPsec keys from its
+  buffers. Checked and sound: netlink length checks, the BAR access bounds,
+  the shell quoting of eSIM codes (`codes_ok`), close-on-exec on every daemon
+  fd (live, Chateau). Known and left: a spawn handle whose pid was recycled
+  onto another child of the daemon would signal that child (needs a pid wrap;
+  the comments now say so).
 - **An MHI modem held in its bootloader recovers by itself (2026-12-04).**
   A PCI reset of the T99W175 on the HP EliteBook (ACPI `_RST` first) leaves
   it in SBL, which mhi-pci-generic refuses, and only a deep power-off brought

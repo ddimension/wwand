@@ -269,6 +269,24 @@ qmit_spawn(uc_vm_t *vm, size_t nargs)
 		 * the daemon has no job control to inherit. */
 		setpgid(0, 0);
 
+		/* The signal state the daemon runs with must not reach the command.
+		 * uloop ignores SIGPIPE (SigIgn bit 13 on a running wwand, Chateau,
+		 * 2026-12-05), and an ignored signal STAYS ignored across execve —
+		 * only caught ones are reset (execve(2)). Inherited, it kept the
+		 * shell and lpac alive after the bridge closed their stdout: each
+		 * write failed with EPIPE and they ran on until the watchdog's kill().
+		 * The mask is cleared for the same reason; sigaction, not signal(),
+		 * because only it is async-signal-safe after fork. */
+		{
+			struct sigaction dfl = { .sa_handler = SIG_DFL };
+			sigset_t none;
+
+			sigemptyset(&dfl.sa_mask);
+			sigaction(SIGPIPE, &dfl, NULL);
+			sigemptyset(&none);
+			sigprocmask(SIG_SETMASK, &none, NULL);
+		}
+
 		/* child: stdin <- in[0], stdout -> out[1], stderr inherited */
 		if (dup2(in[0], STDIN_FILENO) < 0 ||
 		    dup2(out[1], STDOUT_FILENO) < 0)
@@ -522,13 +540,16 @@ qmit_free(void *ptr)
 		if (t->wfd >= 0)
 			close(t->wfd);
 
-		/* a spawn handle GC'd without close(): try to reap; only signal a
-		 * child that is provably still ours. Probing with WNOHANG first
+		/* a spawn handle GC'd without close(): try to reap, and signal only
+		 * a pid that is still a child of ours. Probing with WNOHANG first
 		 * matters twice: (a) if uloop's SIGCHLD handler already reaped it,
-		 * the pid may be RECYCLED — a blind kill() would signal an unrelated
-		 * process; (b) a blocking waitpid() on an ignoring child would hang
-		 * the single-threaded uloop. If it still runs after SIGTERM, uloop's
-		 * global reaper collects it on exit — no zombie either way. */
+		 * the pid may be RECYCLED — a blind kill() would signal any process
+		 * that got it; the probe rules out every process that is not our
+		 * child, though not ANOTHER child of the daemon that got the same pid
+		 * after a wrap (a later spawn, a uloop.process) — rare, not
+		 * impossible; (b) a blocking waitpid() on an ignoring child would
+		 * hang the single-threaded uloop. If it still runs after SIGTERM,
+		 * uloop's global reaper collects it on exit — no zombie either way. */
 		if (t->pid > 0) {
 			int status;
 			pid_t r;
@@ -567,8 +588,10 @@ qmit_free(void *ptr)
  *
  * Probed with WNOHANG first for the same reason as the destructor: once uloop's
  * SIGCHLD handler has reaped the child, the pid may be RECYCLED and a blind
- * kill() would hit an unrelated process. r != 0 therefore means "already gone,
- * nothing to signal", not a failure to report.
+ * kill() would hit whatever process got it. The probe excludes everything that
+ * is not our child; a pid recycled onto ANOTHER child of the daemon still
+ * passes it (see the destructor). r != 0 therefore means "already gone, nothing
+ * to signal", not a failure to report.
  */
 static uc_value_t *
 qmit_kill(uc_vm_t *vm, size_t nargs)
@@ -959,7 +982,14 @@ qmit_qdiscover(uc_vm_t *vm, size_t nargs)
 
 		r = recvfrom(t->fd, &pkt, sizeof(pkt), 0, (struct sockaddr *)&from, &fl);
 
-		if (r < 4)
+		/* only whole packets from the name server: the socket is the one the
+		 * QMI services will answer on, and a shorter datagram would leave the
+		 * server fields below as whatever the stack held. The name server
+		 * sends the full struct, the end-of-list sentinel included, from a
+		 * socket bound to QRTR_PORT_CTRL (net/qrtr/ns.c
+		 * service_announce_new :147,159 and qrtr_ns_init :771-774, linux
+		 * 6.18.55). */
+		if (r < (ssize_t)sizeof(pkt) || from.sq_port != QRTR_PORT_CTRL)
 			continue;
 
 		if (le32toh(pkt.cmd) != QRTR_TYPE_NEW_SERVER)
