@@ -359,12 +359,22 @@ export function install(self, o)
 	// The first plugin that manages this card for this operation, or null.
 	// Loading the plugins here is deliberate: a guard that answers "free"
 	// because nothing happened to load them yet would let a change through.
+	// A guard that throws REFUSES, the opposite of the other hooks: it could
+	// not say the card is free, and a profile change on a card a plugin
+	// manages is the thing it exists to stop. Unguarded, the throw also ended
+	// the daemon (it runs in the modem_esim ubus handler, see modem_plugin).
 	self.esim_guard = function(ref, op) {
 		for (let p in active()) {
 			if (type(p.inst.esim_guard) != 'function')
 				continue;
 
-			let g = p.inst.esim_guard(ref, op, ext_of(ref));
+			let g = null;
+
+			try { g = p.inst.esim_guard(ref, op, ext_of(ref)); }
+			catch (e) {
+				log('warn', sprintf('plugin %s: esim_guard failed (%s) — refusing %s', p.name, e, op));
+				return { by: p.name, reason: sprintf('its guard failed: %s', e) };
+			}
 
 			if (g)
 				return { by: p.name, reason: g.reason };
@@ -429,6 +439,21 @@ export function install(self, o)
 		if (!self.modems[ref]?.modem)
 			return cb({ error: 'no_such_modem', ref: ref });
 
-		fn(ref, ext_of(ref), args ?? {}, cb);
+		// A plugin op runs inside the modem_plugin ubus handler, and an
+		// exception there is not the caller's error but the end of the
+		// daemon: ucode's ubus binding answers UNKNOWN_ERROR and then calls
+		// uloop_end() (lib/ubus.c :1134-1157, :2610-2614, ucode dfc64d4), so
+		// the daemon stops and procd restarts it. An op that throws after it
+		// already answered is harmless here: the reply is settled once
+		// (ubus.uc defer). What it throws LATER, from its own callbacks, this
+		// cannot catch — client.request answers the commonest cause, a value
+		// the schema cannot carry, as an error instead.
+		try {
+			fn(ref, ext_of(ref), args ?? {}, cb);
+		}
+		catch (e) {
+			log('warn', sprintf('plugin %s: op %s failed (%s)', p.name, op, e));
+			cb({ error: 'plugin_failed', plugin: plugin, op: op, detail: sprintf('%s', e) });
+		}
 	};
 };

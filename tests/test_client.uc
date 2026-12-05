@@ -29,6 +29,24 @@ let hooks = {
 
 let c = client.create(hub, dms, 5, hooks);
 
+
+// a value the schema cannot carry is answered as an error, not thrown: a
+// throw here ended the daemon from a ubus handler or a uloop callback
+{
+	let n0 = length(sent), e = null, r;
+	let schema = { service: 2, messages: { PUT: { id: 0x0099, req: { id: { t: 0x01, f: 'u8' } }, resp: {} } } };
+	let bc = client.create(hub, schema, 6, hooks);
+	for (let v in [ +('x'), 300, 'abc' ]) {
+		e = null;
+		r = bc.request('PUT', { id: v }, (err) => { e = err; });
+		ok(r === false && e?.error == 'invalid_argument', sprintf('request: id %J -> invalid_argument, no throw', v));
+	}
+	eq(length(sent), n0, 'request: nothing sent for a value the schema cannot carry');
+	bc.request('PUT', { id: 7 }, (err) => null);
+	eq(length(sent), n0 + 1, 'request: a value in range goes out');
+	sent = slice(sent, 0, n0);
+}
+
 // --- request encoding -------------------------------------------------------
 
 let got_err = 'unset', got_data = null;

@@ -350,6 +350,29 @@ eq(self.connection_token('m1'), null, 'token: null for a modem with nothing conn
 		[ true, [ [ null, { b: 1 } ] ] ], 'sms_send: one that throws before answering is passed over');
 }
 
+// a plugin's throw stays the plugin's: an op answers plugin_failed (unguarded
+// it ended the daemon from inside the ubus handler), and a guard that throws
+// refuses the change instead of letting it through
+{
+	let mk = (inst) => ({ name: 'p', options: [], mod: { create: () => inst } });
+	let o = { modems: { m0: { modem: {}, ext: {} } } };
+	let logged = [];
+	plugins.install(o, { log: (lvl, msg) => push(logged, msg), plugins: [ mk({
+		ops: { bad: (ref, ext, args, cb) => die('boom'),
+		       late: (ref, ext, args, cb) => { cb(null, { ok: 1 }); die('after'); } },
+		esim_guard: () => die('guard broke'),
+	}) ], deps: {} });
+	let got = [];
+	o.modem_plugin('m0', 'p', 'bad', {}, (e, r) => push(got, [ e?.error, e?.op, r ]), false);
+	eq(got, [ [ 'plugin_failed', 'bad', null ] ], 'op that throws -> plugin_failed, no exception out');
+	got = [];
+	o.modem_plugin('m0', 'p', 'late', {}, (e, r) => push(got, [ e?.error ?? null, r ]), false);
+	eq(got[0], [ null, { ok: 1 } ], 'op that answers, then throws -> its answer stands (ubus defer keeps the first)');
+	let g = o.esim_guard('m0', 'enable');
+	ok(g?.by == 'p' && index(g?.reason ?? '', 'guard broke') >= 0, 'guard that throws -> refuses, says why');
+	ok(length(filter(logged, (m) => index(m, 'esim_guard failed') >= 0)) == 1, 'guard that throws -> logged');
+}
+
 for (let f in fs.lsdir(tmp) ?? [])
 	fs.unlink(sprintf('%s/%s', tmp, f));
 fs.rmdir(tmp);

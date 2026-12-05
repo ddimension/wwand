@@ -3476,7 +3476,19 @@ core knowing them by name (`plugins.uc`). A plugin is a plain script at
   one. This is the plugin card-identity interface; entering a PIN for such
   a card is the plugin's business, not the core's.
 - **ubus:** `modem_plugin` reaches `ops`; `modem_plugin_status` reaches only
-  `read_ops`.
+  `read_ops`. An op that throws is answered `plugin_failed` (with `plugin`,
+  `op`, `detail`) and logged; unguarded, a throw in the ubus handler ends
+  the daemon's event loop (ucode lib/ubus.c :2610-2614, dfc64d4). What an op
+  throws later, from its own callbacks, the core cannot catch: check ubus
+  arguments before using them. A value the schema cannot carry is the one
+  case covered there too: a `qmi_client` request answers it
+  `invalid_argument` instead of throwing.
+- **Errors in hooks:** a hook that throws costs its own answer, not the
+  daemon: `tick`, `status` and `at_init` are skipped (logged once),
+  `radio_hold`, `sim_slot`, `radio_busy` and `card_source` count as "no".
+  `esim_guard` is the exception: a guard that throws REFUSES the operation
+  (`esim_managed`, "its guard failed: …"), since it could not say the card
+  is free.
 - **Card source:** an optional `card_source(ref, ext)` returns where the
   modem's active card really is when the plugin put it there (a reader name),
   or null; the SIM inventory files that card under it instead of the modem's

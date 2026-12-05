@@ -94,7 +94,26 @@ export function create(hub, schema, cid, hooks)
 			return false;
 		}
 
-		return send_msg(name, msg, tlv.pack(msg.req, args), cb, opts);
+		// A value the schema cannot carry is the caller's error, answered as
+		// one. tlv.pack throws on it (struct.pack refuses NaN, a string or a
+		// number outside the field's width, 300 in a u8), and a throw here
+		// lands in a ubus handler or a uloop callback, where it ends the
+		// event loop and with it the daemon (ucode lib/ubus.c :2610-2614,
+		// dfc64d4). A plugin op passing a ubus caller's `id: "x"` on was
+		// enough (wwand-ims answer/hangup, 2026-12-05).
+		let payload;
+
+		try {
+			payload = tlv.pack(msg.req, args);
+		}
+		catch (e) {
+			if (cb)
+				cb({ error: 'invalid_argument', detail: sprintf('%s: %s', name, e) }, null);
+
+			return false;
+		}
+
+		return send_msg(name, msg, payload, cb, opts);
 	};
 
 	// request_raw: a message this schema does not describe, its TLV bytes

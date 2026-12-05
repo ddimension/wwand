@@ -18,6 +18,18 @@ state buried at the top invites reading a months-old entry as present tense.
   in-source, runs nightly against upstream HEAD, and a red run on main or
   stable opens (or comments on) an issue "CI red on <branch>" that the next
   green run closes — it shows up in every issue round.
+- **Audit of the plugin boundary (2026-12-05).** plugins.uc, its use in
+  the daemon and ubus, and the ops of wwand-ims and wwand-ipa. An exception
+  in a ubus handler ends uloop (ucode lib/ubus.c, no `ubus.ex_handler`
+  registered), so the daemon stops and procd restarts it. Two hooks ran
+  plugin code unguarded: `modem_plugin` ops (now `plugin_failed`) and
+  `esim_guard` (now refuses on a throw). And `client.request` threw on a
+  value its schema cannot carry (wwand-ims `answer`/`hangup` with `id: "x"`
+  reached the u8 encoder): it answers `invalid_argument` now, which also
+  covers a throw from a plugin's later callbacks. wwand-ims checks the call
+  id and `volte` itself. Host-tested; no modem on the bench offers IMSA, so
+  the plugin path is not reachable on hardware here. wwand-ipa: paths
+  (`safe_path`) and the EID are allowlisted before its shell lines; sound.
 - **Audit of the native module (2026-12-05).** `wwand-io.c` and
   `wwand-xfrm.c` read in full; three fixes. A spawned command no longer
   inherits the daemon's ignored SIGPIPE (uloop ignores it, and an ignored
