@@ -27,6 +27,7 @@ import * as atcmd from 'wwand.atcmd';
 import * as nasmod from 'wwand.codec.schema.nas';
 import * as modem_common from 'wwand.modem_common';
 import * as context_common from 'wwand.context_common';
+import * as config_check from 'wwand.config_check';
 
 // AT+COPS timeouts (netsel AT fallback): the format-set is instant, the read
 // can stall on a busy modem, and a manual COPS SET legitimately runs a full
@@ -212,19 +213,35 @@ export function install(self, o)
 					? [ e.mask_low, e.mask_mid_low, e.mask_mid_high, e.mask_high ]
 					: [ data.lte_band_preference ?? 0 ]);
 
+				// A firmware with only the combined NR mask (TLV 0x28, before
+				// SA and NSA were split — codec/schema/nas.uc nr5g_band) has
+				// its list stand for both, flagged nr5g_bands_combined: without
+				// it a T99W175 on F0.0.0.3 showed no NR band at all
+				let combined = (data.nr5g_sa_band == null && data.nr5g_nsa_band == null) ? data.nr5g_band : null;
+
 				for (let key in [ 'nr5g_sa_band', 'nr5g_nsa_band' ]) {
-					let s = data[key];
+					let s = data[key] ?? combined;
 
 					data[key + 's'] = s ? mask_to_bands([ s.m0, s.m1, s.m2, s.m3,
 					                                      s.m4, s.m5, s.m6, s.m7 ]) : [];
 				}
 
+				if (combined)
+					data.nr5g_bands_combined = true;
+
 				// the acquisition order by name, most preferred first; absent
 				// when the modem does not report it (no TLV 0x1C) — the
 				// editor then has nothing to show or set
+				// — and not writable on a firmware seen keeping its own
+				// (config_check rat_order_learn: rat_order_fixed says what
+				// it was given and what it kept)
 				if (type(data.acquisition_order) == 'array') {
 					data.rat_order = nasmod.rat_order_names(data.acquisition_order);
-					data.rat_order_writable = nasmod.rat_order_writable(data.acquisition_order);
+					let kept = config_check.rat_order_kept(entry.modem);
+
+					data.rat_order_writable = nasmod.rat_order_writable(data.acquisition_order) && !kept;
+					if (kept)
+						data.rat_order_fixed = { tried: kept.tried, kept: kept.kept };
 				}
 
 				// current network selection mode + registered operator (both
@@ -1001,11 +1018,16 @@ export function install(self, o)
 						return done(err, res);
 
 					nas.request('GET_SYSTEM_SELECTION_PREFERENCE', {}, (rerr, now) => {
+						let m = entry.modem;
+
 						if (!rerr && type(now?.acquisition_order) == 'array' &&
-						    !nasmod.rat_order_holds(now.acquisition_order, ids)) {
-							log('warn', sprintf('modem %s: firmware accepted RAT order %J and kept %J',
-								ref, nasmod.rat_order_names(ids), nasmod.rat_order_names(now.acquisition_order)));
+						    config_check.rat_order_learn(m, ids, now.acquisition_order,
+						                                 (lvl, msg) => log(lvl, sprintf('modem %s: %s', ref, msg)))) {
 							res.not_applied = [ 'rat_order' ];
+							// the warnings say so at once, not at the next init
+							m.config_warnings = filter(m.config_warnings ?? [], (w) => w.check != 'rat_order');
+							for (let w in config_check.rat_order_warnings(m.config, now, modem_common.mode_rats(m), true))
+								push(m.config_warnings, w);
 						}
 
 						done(err, res);
@@ -1049,6 +1071,35 @@ export function install(self, o)
 					return cb({ error: 'unsupported_setting', key: 'rat_order',
 						detail: sprintf('the modem\'s order %J has slots QMI cannot name (IoT technologies); change it with the vendor command',
 							nasmod.rat_order_names(cur.acquisition_order)) });
+
+				// a firmware seen keeping its own order (config_check
+				// rat_order_learn): another write would only cost a re-attach
+				// of every session for the same answer
+				let kept = config_check.rat_order_kept(entry.modem);
+
+				if (args.acquisition_order != null && !gerr && kept &&
+				    type(cur?.acquisition_order) == 'array' &&
+				    !nasmod.rat_order_holds(cur.acquisition_order, args.acquisition_order))
+					return cb({ error: 'unsupported_setting', key: 'rat_order',
+						detail: sprintf('this firmware accepts a RAT order and keeps its own (given %J, kept %J)',
+							kept.tried, kept.kept) });
+
+				// A FIRMWARE WITH ONE NR LIST (GET 0x28, no 0x2C/0x2D) acknowledges
+				// the SA/NSA TLVs and keeps its mask — "applied" while nothing
+				// changed — and takes only its own combined TLV (codec/schema/nas.uc
+				// SET nr5g_band). One list cannot hold two different ones.
+				if (!gerr && cur?.nr5g_band != null && cur.nr5g_sa_band == null && cur.nr5g_nsa_band == null &&
+				    (args.nr5g_sa_band != null || args.nr5g_nsa_band != null)) {
+					let sa = args.nr5g_sa_band, nsa = args.nr5g_nsa_band;
+
+					if (sa != null && nsa != null && sprintf('%J', sa) != sprintf('%J', nsa))
+						return cb({ error: 'unsupported_setting', key: 'nr5g_nsa_bands',
+							detail: 'this firmware keeps one NR band list for SA and NSA alike' });
+
+					args.nr5g_band = sa ?? nsa;
+					delete args.nr5g_sa_band;
+					delete args.nr5g_nsa_band;
+				}
 
 				if (!gerr && cur) {
 					for (let k in filter(keys(args), (k) => k != 'change_duration')) {
@@ -1107,12 +1158,12 @@ export function install(self, o)
 					changed = filter(changed, (k) => k != spare);
 				}
 
-				// (2) An NR5G band TLV (0x2F/0x30) needs a mode preference
+				// (2) An NR5G band TLV (0x2F/0x30, 0x2B) needs a mode preference
 				// (0x11) alongside it — without one the firmware answers
 				// MISSING_ARGUMENT (17). The guard above strips an unchanged
 				// mode_preference, so re-add the value the modem already runs:
 				// it changes nothing, hence it stays out of `changed`.
-				if ((args.nr5g_sa_band != null || args.nr5g_nsa_band != null) &&
+				if ((args.nr5g_sa_band != null || args.nr5g_nsa_band != null || args.nr5g_band != null) &&
 				    args.mode_preference == null &&
 				    !gerr && cur?.mode_preference != null)
 					args.mode_preference = cur.mode_preference;
@@ -1127,7 +1178,7 @@ export function install(self, o)
 				// the keys that are not band lists — the RAT, usage and roaming
 				// preferences
 				let band_key = (k) => (k == 'lte_band_preference' || k == 'ext_lte_band' ||
-				                       k == 'nr5g_sa_band' || k == 'nr5g_nsa_band');
+				                       k == 'nr5g_sa_band' || k == 'nr5g_nsa_band' || k == 'nr5g_band');
 
 				send = (payload, applied, alt, split) => {
 					nas.request('SET_SYSTEM_SELECTION_PREFERENCE', payload, (err) => {
@@ -1187,7 +1238,7 @@ export function install(self, o)
 						if (split) {
 							res.refused = uniq(map(split, (k) =>
 								(k == 'lte_band_preference' || k == 'ext_lte_band') ? 'lte_bands'
-								: (k == 'nr5g_sa_band') ? 'nr5g_sa_bands'
+								: (k == 'nr5g_sa_band' || k == 'nr5g_band') ? 'nr5g_sa_bands'
 								: (k == 'nr5g_nsa_band') ? 'nr5g_nsa_bands' : k));
 							res.partial = true;
 						}

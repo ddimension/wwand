@@ -575,6 +575,18 @@ export default {
 				nr5g_nsa_band: { t: 0x30, f: {
 					m0: 'u64', m1: 'u64', m2: 'u64', m3: 'u64',
 					m4: 'u64', m5: 'u64', m6: 'u64', m7: 'u64' } },
+				// NOT IN LIBQMI 1.38: 0x2B "NR5G Band Preference", the one mask
+				// for SA and NSA that GET reports in 0x28. The id is from the
+				// IDL encoder table (IDL-8T: the NR mask aggregate sits at 0x2B,
+				// 0x2F and 0x30 here, at 0x28, 0x2C and 0x2D in the GET; the
+				// OP13 header's comment order is off by two in this message).
+				// Sent only to a firmware whose GET has 0x28 and not 0x2C/0x2D:
+				// a T99W175 on F0.0.0.3.0.GC.003 acknowledges 0x2F/0x30 and
+				// keeps its mask, takes 0x2B and holds it over a radio cycle
+				// (HP EliteBook, 2026-12-06)
+				nr5g_band: { t: 0x2B, f: {
+					m0: 'u64', m1: 'u64', m2: 'u64', m3: 'u64',
+					m4: 'u64', m5: 'u64', m6: 'u64', m7: 'u64' } },
 				// which 5G flavour is switched off: 0 none, 1 SA, 2 NSA (NR5G_DISABLE
 				// below). NOT IN libqmi 1.38. Read side is GET 0x2B; the pair was
 				// HW-measured on the RG502Q-EA and the RG650E-EU (2026-11-13): 0x2B
@@ -603,6 +615,16 @@ export default {
 					m0: 'u64', m1: 'u64', m2: 'u64', m3: 'u64',
 					m4: 'u64', m5: 'u64', m6: 'u64', m7: 'u64' } },
 				nr5g_nsa_band: { t: 0x2D, f: {
+					m0: 'u64', m1: 'u64', m2: 'u64', m3: 'u64',
+					m4: 'u64', m5: 'u64', m6: 'u64', m7: 'u64' } },
+				// NOT IN LIBQMI 1.38: 0x28 "NR5G Band Preference", one mask
+				// for SA and NSA alike, the form before 0x2C/0x2D split it —
+				// marked deprecated in the vendor IDL (network_access_service_v01,
+				// OnePlus 13 tree, IDL-OP13 in docs/qmi-beyond-libqmi.md), same
+				// mask type as 0x2C/0x2D (8 x u64, bit n-1 = band n). A Foxconn
+				// T99W175 on F0.0.0.3.0.GC.003 answers with it and without
+				// 0x2C/0x2D; read only (HP EliteBook, 2026-12-06)
+				nr5g_band: { t: 0x28, f: {
 					m0: 'u64', m1: 'u64', m2: 'u64', m3: 'u64',
 					m4: 'u64', m5: 'u64', m6: 'u64', m7: 'u64' } },
 				// see SET 0x2E above; absent on a firmware without the setting

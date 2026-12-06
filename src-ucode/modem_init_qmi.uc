@@ -20,6 +20,7 @@ import * as backend from 'wwand.backend';
 import * as qmi_backend from 'wwand.qmi_backend';
 import * as modem_common from 'wwand.modem_common';
 import * as modem_quirks from 'wwand.modem_quirks';
+import * as config_check from 'wwand.config_check';
 import * as atcmd from 'wwand.atcmd';
 import * as datapath_qmi from 'wwand.modem_datapath_qmi';
 import * as nasmod from 'wwand.codec.schema.nas';
@@ -918,6 +919,11 @@ export function install(self, o)
 					// batched: push a reason, step_apply_init_reset issues ONE
 					// reset at the end so the deferred values actually apply
 					push(self._init_resets, 'system selection preference');
+				} else if (args.acquisition_order != null) {
+					// checked against the read validate makes next (config_check
+					// rat_order_learn) — not on a deferred firmware above, which
+					// holds the old order until its reset
+					self._rat_order_sent = args.acquisition_order;
 				}
 
 				step_apply_init_reset(step_validate);
@@ -946,6 +952,11 @@ export function install(self, o)
 					// reported by validate (config_check rat_order_warnings)
 					log('warn', sprintf('RAT order "%s" not written: the modem\'s order %J has slots QMI cannot name',
 						self.config.rat_order, nasmod.rat_order_names(cur.acquisition_order)));
+					delete args.acquisition_order;
+				}
+				else if (args.acquisition_order != null && config_check.rat_order_kept(self)) {
+					// the firmware drops a written order (config_check
+					// rat_order_learn); validate reports it
 					delete args.acquisition_order;
 				}
 			}

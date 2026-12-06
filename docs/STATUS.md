@@ -11,6 +11,21 @@ state buried at the top invites reading a months-old entry as present tense.
 
 ## Open threads (2026-11-27) — where the next session picks up
 
+- **RAT order and NR bands on the T99W175 (2026-12-06, #75).** On the
+  EliteBook's T99W175 (F0.0.0.3.0.GC.003) the firmware accepts EVERY
+  acquisition order and keeps its own, one without NR too (it even turns
+  `umts,lte` into `lte,umts` on a write, never into the order given). Each try
+  re-attached both sessions, and the warning kept advising `option rat_order`.
+  Now the first read-back that shows it is remembered on the modem
+  (`config_check.uc rat_order_learn`, `rat_order_fixed`): further live sets
+  are refused before anything is stopped, the init stops writing, the get says
+  `rat_order_writable: false`, and the NR gap is an `info` without the advice.
+  The same firmware reports its NR bands only in TLV 0x28 (one mask, the form
+  before the SA/NSA split; not in libqmi), so wwand showed none: 0x28 is now
+  read when 0x2C/0x2D are absent (`nr5g_bands_combined`). Its band SET over
+  libqmi's 0x2F/0x30 was acknowledged and ignored (wwand reported it applied);
+  the combined set TLV 0x2B (IDL-8T) is taken and held, so the editor sends
+  that to such a firmware. HW-checked there.
 - **CI watches itself (2026-12-04).** The host build broke on an upstream
   libubox change (1844187, 2026-11-27: `libubox.pc` configured into the build
   tree, installed from the source tree) and every run from 2026-11-30 tested

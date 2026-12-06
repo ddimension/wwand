@@ -1142,6 +1142,85 @@ daemon.shutdown();
 			'rat order: accepted and not applied is reported as such');
 	});
 
+	// ...and remembered: a T99W175 on F0.0.0.3 keeps its own order whatever it
+	// is given, and every further try re-attached every session for the same
+	// answer (HP EliteBook, 2026-12-06)
+	eq(t.m.rat_order_fixed, { tried: [ 'umts', 'lte' ], kept: [ 'lte', 'umts' ], firmware: null },
+		'rat order kept: the modem remembers what it was given, what it kept, and on which firmware');
+	ok(length(filter(t.m.config_warnings ?? [], (w) => w.check == 'rat_order')) == 0 ||
+	   length(filter(t.m.config_warnings, (w) => index(w.message, 'set option rat_order') >= 0)) == 0,
+		'rat order kept: no warning tells the user to set option rat_order any more');
+	splice(t.ev, 0);
+	t.ops.modem_set_settings('m0', { rat_order: [ 'nr5g', 'lte' ] }, (err) => {
+		eq([ err?.error, err?.key, t.ev ], [ 'unsupported_setting', 'rat_order', [] ],
+			'rat order kept: a second order is refused at once, no session stopped, nothing written');
+		ok(index(err?.detail ?? '', 'keeps its own') >= 0, 'rat order kept: ...and the refusal says why');
+	});
+	t.ops.modem_set_settings('m0', { rat_order: [ 'lte', 'umts' ] }, (err, res) => {
+		eq([ err, res?.unchanged ], [ null, true ], 'rat order kept: the order it holds is still unchanged, not refused');
+	});
+	t.ops.modem_get_settings('m0', (err, d) => {
+		eq([ d?.rat_order_writable, d?.rat_order_fixed?.kept ], [ false, [ 'lte', 'umts' ] ],
+			'rat order kept: the settings read says it is not writable, and why');
+	});
+	// another firmware on the same modem object: asked afresh
+	t.m.info.revision = 'F0.1.0.0.9';
+	t.ops.modem_get_settings('m0', (err, d) => {
+		eq([ d?.rat_order_writable, d?.rat_order_fixed, t.m.rat_order_fixed ], [ true, null, null ],
+			'rat order kept: forgotten once the modem reports another firmware revision');
+	});
+
+	// the NR bands of a firmware with only the combined mask (TLV 0x28,
+	// T99W175 F0.0.0.3): one list stands for SA and NSA alike — the mask
+	// that modem answered with (HP EliteBook, 2026-12-06)
+	t = mk();
+	t.m.with_nas = ((orig) => (fn) => orig((n) => fn({ request: (name, args, cb) =>
+		(name == 'GET_SYSTEM_SELECTION_PREFERENCE')
+			? cb(null, { mode_preference: 0x58, acquisition_order: [ 5, 8 ],
+			             nr5g_band: { m0: 0x1a0090808d7, m1: 0x7042, m2: 0, m3: 0, m4: 0x1a, m5: 0, m6: 0, m7: 0 } })
+			: n.request(name, args, cb) })))(t.m.with_nas);
+	t.ops.modem_get_settings('m0', (err, d) => {
+		eq([ d?.nr5g_sa_bands, d?.nr5g_nsa_bands == d?.nr5g_sa_bands || sprintf('%J', d?.nr5g_nsa_bands) == sprintf('%J', d?.nr5g_sa_bands), d?.nr5g_bands_combined ],
+		   [ [ 1, 2, 3, 5, 7, 8, 12, 20, 25, 28, 38, 40, 41, 66, 71, 77, 78, 79, 258, 260, 261 ], true, true ],
+			'nr bands: the combined mask (0x28) stands for SA and NSA, flagged');
+	});
+	// ...and a set goes out in that firmware's own TLV (0x2B): it
+	// acknowledges 0x2F/0x30 and keeps its mask
+	let sent = [];
+	t = mk();
+	t.m.with_nas = ((orig) => (fn) => orig((n) => fn({ request: (name, args, cb) => {
+		if (name == 'GET_SYSTEM_SELECTION_PREFERENCE')
+			return cb(null, { mode_preference: 0x58, acquisition_order: [ 5, 8 ],
+			                  nr5g_band: { m0: 4, m1: 0, m2: 0, m3: 0, m4: 0, m5: 0, m6: 0, m7: 0 } });
+		push(sent, args);
+		n.request(name, args, cb);
+	} })))(t.m.with_nas);
+	t.ops.modem_set_settings('m0', { nr5g_sa_bands: [ 1, 3 ], nr5g_nsa_bands: [ 1, 3 ] }, (err, res) => {
+		eq([ err, res?.applied, res?.reattached ], [ null, [ 'nr5g_band' ], true ],
+			'nr bands, one list: SA and NSA go out as the combined TLV, and re-attach like any band change');
+		eq([ sent[0]?.nr5g_band?.m0, sent[0]?.nr5g_sa_band, sent[0]?.nr5g_nsa_band, sent[0]?.mode_preference ],
+		   [ 5, null, null, 0x58 ], 'nr bands, one list: ...not the split TLVs, with the mode preference beside it');
+	});
+	t.ops.modem_set_settings('m0', { nr5g_sa_bands: [ 3 ] }, (err, res) => {
+		eq([ err, res ], [ null, { applied: [], unchanged: true } ], 'nr bands, one list: the list it holds is unchanged');
+	});
+	splice(t.ev, 0);
+	t.ops.modem_set_settings('m0', { nr5g_sa_bands: [ 78 ], nr5g_nsa_bands: [ 3 ] }, (err) => {
+		eq([ err?.error, err?.key, t.ev ], [ 'unsupported_setting', 'nr5g_nsa_bands', [] ],
+			'nr bands, one list: two different lists are refused before anything is touched');
+	});
+
+	t = mk();
+	t.m.with_nas = ((orig) => (fn) => orig((n) => fn({ request: (name, args, cb) =>
+		(name == 'GET_SYSTEM_SELECTION_PREFERENCE')
+			? cb(null, { mode_preference: 0x58, nr5g_sa_band: { m0: 4, m1: 0, m2: 0, m3: 0, m4: 0, m5: 0, m6: 0, m7: 0 },
+			             nr5g_band: { m0: 1, m1: 0, m2: 0, m3: 0, m4: 0, m5: 0, m6: 0, m7: 0 } })
+			: n.request(name, args, cb) })))(t.m.with_nas);
+	t.ops.modem_get_settings('m0', (err, d) => {
+		eq([ d?.nr5g_sa_bands, d?.nr5g_nsa_bands, d?.nr5g_bands_combined ], [ [ 3 ], [], null ],
+			'nr bands: a firmware with the split TLVs is read from them alone');
+	});
+
 	t = mk();
 	t.ops.modem_set_settings('m0', { rat_order: 'lte,5g' }, (err) => {
 		eq([ err, t.ev ], [ { error: 'invalid_setting', key: 'rat_order' }, [] ],
@@ -1191,7 +1270,7 @@ daemon.shutdown();
 			if (name == 'GET_SYSTEM_SELECTION_PREFERENCE')
 				return cb(o?.get_err ?? null, o?.get_err ? null : cur);
 			push(sets, args);
-			if (!o?.set_err)
+			if (!o?.set_err && !o?.keeps)
 				cur = { ...cur, ...args };
 			cb(o?.set_err ?? null, {});
 		} });
@@ -1233,6 +1312,41 @@ daemon.shutdown();
 	eq(t.sets, [], 'mbim rat order: an order with IoT slots is not written over');
 	ok(match(t.m.config_warnings[0]?.message ?? '', /not applied: .* slots QMI cannot name/),
 		'mbim rat order: ...and the configured one is reported as not applied');
+
+	// a firmware that accepts the write and keeps its own order: learned
+	// from the read-back, said as such, and not written at the next init
+	t = mk({ rat_order: 'nr5g,lte', keeps: true });
+	called = 0;
+	config_check.sync_rat_order(t.m, () => null, () => called++);
+	eq([ called, length(t.sets), t.m.rat_order_fixed?.kept ], [ 1, 1, [ 'lte', 'umts' ] ],
+		'mbim rat order kept: written once, the read-back shows the firmware kept its own');
+	ok(match(t.m.config_warnings[0]?.message ?? '', /keeps its own/) &&
+	   t.m.config_warnings[1]?.severity == 'info' && index(t.m.config_warnings[1]?.message ?? '', 'set option rat_order') < 0,
+		'mbim rat order kept: the configured order "not applied", the NR gap only information');
+	config_check.sync_rat_order(t.m, () => null, () => null);
+	eq(length(t.sets), 1, 'mbim rat order kept: the next init does not write it again');
+
+	// the QMI init's write is checked on validate's read; a read that fails
+	// disarms it, so a later read is not compared with that old write
+	let vm = { config: {}, info: { model: 'EG12-EA' }, config_warnings: [], _rat_order_sent: [ 12, 8 ] };
+	let vget = 0;
+	vm.with_nas = (fn) => fn({ request: (name, args, cb) => (name == 'GET_SYSTEM_SELECTION_PREFERENCE')
+		? ((vget++ == 0) ? cb({ error: 'timeout' }) : cb(null, { mode_preference: 0x18, acquisition_order: [ 8, 5 ] }))
+		: cb({ error: 'qmi', code: 71 }) });
+	config_check.validate(vm, () => null, () => null);
+	eq(vm._rat_order_sent, null, 'qmi validate: a failed read disarms the init\'s write check');
+	config_check.validate(vm, () => null, () => null);
+	eq(vm.rat_order_fixed, null, 'qmi validate: ...so the next read learns nothing from it');
+	vm._rat_order_sent = [ 12, 8 ];
+	config_check.validate(vm, () => null, () => null);
+	eq(vm.rat_order_fixed?.kept, [ 'lte', 'umts' ], 'qmi validate: a read right after the write that shows the old order is learned');
+
+	// a deferred-apply firmware keeps the old order until its reset: not learned
+	t = mk({ rat_order: 'nr5g,lte', keeps: true });
+	t.m.info = { model: 'SLM770A' };
+	config_check.sync_rat_order(t.m, () => null, () => null);
+	eq([ length(t.sets), t.m.rat_order_fixed ], [ 1, null ],
+		'mbim rat order, deferred firmware: written, and its unchanged read-back not taken as kept');
 
 	t = mk({ rat_order: 'nr5g,lte', set_err: { error: 'qmi', code: 48 } });
 	called = 0;

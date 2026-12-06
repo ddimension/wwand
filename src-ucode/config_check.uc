@@ -25,9 +25,11 @@ import * as modem_common from 'wwand.modem_common';
 // pass below and the MBIM init (sync_rat_order). `rats` = the RAT slugs the
 // modem supports (modem_common.mode_rats), or null when unknown: a mode mask
 // often has every bit set, and an RG650E "allowing" GSM it has no radio for
-// is not a gap (HW-seen on the Chateau, 2026-10-30). [] when the modem
-// reports no order.
-export function rat_order_warnings(config, d, rats)
+// is not a gap (HW-seen on the Chateau, 2026-10-30). `fixed`: the firmware
+// was seen keeping its own order (rat_order_learn) — then no warning says to
+// set option rat_order, which cannot work there. [] when the modem reports no
+// order.
+export function rat_order_warnings(config, d, rats, fixed)
 {
 	let out = [];
 	let ao = d?.acquisition_order;
@@ -40,7 +42,10 @@ export function rat_order_warnings(config, d, rats)
 
 	if (order != null && !nasmod.rat_order_holds(ao, order))
 		push(out, { check: 'rat_order', severity: 'warn',
-			message: nasmod.rat_order_writable(ao)
+			message: fixed
+				? sprintf('configured rat_order "%s" is not applied: this firmware accepts a RAT order and keeps its own (%s)',
+					config.rat_order, have)
+				: nasmod.rat_order_writable(ao)
 				? sprintf('modem RAT order %s does not match configured rat_order "%s"',
 					have, config.rat_order)
 				: sprintf('configured rat_order "%s" is not applied: the modem\'s order %s has slots QMI cannot name (IoT technologies) — set it with the vendor command',
@@ -61,13 +66,55 @@ export function rat_order_warnings(config, d, rats)
 	if (length(left_out)) {
 		let pron = (length(left_out) == 1) ? 'it' : 'them';
 
-		push(out, { check: 'rat_order', severity: 'warn',
-			message: sprintf('modem allows %s, but its RAT acquisition order (%s) leaves %s out, so the modem may never search for %s — set option rat_order',
-				join(',', left_out), have, pron, pron),
-			expected: join(',', left_out), actual: have });
+		// on a firmware that keeps its own order there is nothing to set:
+		// said once, as information, not as a warning that never clears
+		push(out, fixed
+			? { check: 'rat_order', severity: 'info',
+				message: sprintf('modem allows %s, but its RAT acquisition order (%s) leaves %s out; this firmware keeps its own order (a written one is accepted and dropped), so it cannot be changed over QMI',
+					join(',', left_out), have, pron),
+				expected: join(',', left_out), actual: have }
+			: { check: 'rat_order', severity: 'warn',
+				message: sprintf('modem allows %s, but its RAT acquisition order (%s) leaves %s out, so the modem may never search for %s — set option rat_order',
+					join(',', left_out), have, pron, pron),
+				expected: join(',', left_out), actual: have });
 	}
 
 	return out;
+};
+
+// After a write of the acquisition order `ids`, the order the modem reads
+// back (`now`): when it does not hold, the firmware accepted the order and
+// kept its own. A Foxconn T99W175 (F0.0.0.3.0.GC.003, over the MBIM QMI
+// passthrough) does that for EVERY order, even one without NR (HP EliteBook,
+// 2026-12-06; F0.1.0.0.9 the same for any order naming NR, ddimension/wwand#75)
+// — and each attempt from the settings editor cost a re-attach of every
+// session. Remembered on the modem object (self.rat_order_fixed) with the
+// firmware revision it was seen on, so neither the editor nor a restart of
+// its init writes again; read it through rat_order_kept, which forgets it
+// once the modem reports another revision (an update without a new modem
+// object), and a new modem object asks afresh anyway. true when learned now.
+export function rat_order_learn(self, ids, now, log)
+{
+	if (type(ids) != 'array' || type(now) != 'array' || nasmod.rat_order_holds(now, ids))
+		return false;
+
+	self.rat_order_fixed = { tried: nasmod.rat_order_names(ids), kept: nasmod.rat_order_names(now),
+	                         firmware: self.info?.revision };
+	log('warn', sprintf('firmware accepted RAT order %J and kept %J — not written again', self.rat_order_fixed.tried,
+		self.rat_order_fixed.kept));
+	return true;
+};
+
+// What rat_order_learn found, while it still applies: { tried, kept,
+// firmware } or null — dropped when the firmware revision moved since.
+export function rat_order_kept(self)
+{
+	let f = self?.rat_order_fixed;
+
+	if (f && f.firmware != self.info?.revision)
+		f = self.rat_order_fixed = null;
+
+	return f ?? null;
 };
 
 // MBIM's half of `option rat_order`: the QMI init writes it beside the mode
@@ -102,9 +149,11 @@ export function sync_rat_order(self, log, cb)
 			if (err || !d)
 				return warn([]);   // unreadable -> nothing to say
 
-			if (order == null || nasmod.rat_order_holds(d.acquisition_order, order) ||
+			let rats = modem_common.mode_rats(self);
+
+			if (order == null || nasmod.rat_order_holds(d.acquisition_order, order) || rat_order_kept(self) ||
 			    (type(d.acquisition_order) == 'array' && !nasmod.rat_order_writable(d.acquisition_order)))
-				return warn(rat_order_warnings(self.config, d, modem_common.mode_rats(self)));
+				return warn(rat_order_warnings(self.config, d, rats, !!rat_order_kept(self)));
 
 			log('notice', sprintf('setting RAT order "%s" (modem had %s)', self.config.rat_order,
 				join(',', nasmod.rat_order_names(d.acquisition_order)) || '?'));
@@ -113,10 +162,20 @@ export function sync_rat_order(self, log, cb)
 			nas.request('SET_SYSTEM_SELECTION_PREFERENCE', { acquisition_order: order, change_duration: 1 }, (serr) => {
 				if (serr) {
 					log('warn', sprintf('setting the RAT order failed: %J', serr));
-					return warn(rat_order_warnings(self.config, d, modem_common.mode_rats(self)));
+					return warn(rat_order_warnings(self.config, d, rats, false));
 				}
 
-				warn(rat_order_warnings(self.config, { ...d, acquisition_order: order }, modem_common.mode_rats(self)));
+				// accepted is not held (rat_order_learn): read it back
+				nas.request('GET_SYSTEM_SELECTION_PREFERENCE', {}, (rerr, now) => {
+					if (rerr || type(now?.acquisition_order) != 'array')
+						return warn(rat_order_warnings(self.config, { ...d, acquisition_order: order }, rats, false));
+
+					// a deferred-apply firmware holds the old order until the
+					// reset it asks for: that read-back proves nothing
+					if (!modem_quirks.for_model(self.info?.model).settings_deferred)
+						rat_order_learn(self, order, now.acquisition_order, log);
+					warn(rat_order_warnings(self.config, now, rats, !!rat_order_kept(self)));
+				}, { no_recovery: true });
 			}, { no_recovery: true });
 		}, { no_recovery: true });
 	});
@@ -278,8 +337,12 @@ export function validate(self, log, cb)
 			return check_locks();
 
 		nas.request('GET_SYSTEM_SELECTION_PREFERENCE', {}, (err, d) => {
-			if (err || !d)
+			if (err || !d) {
+				// the init's write goes unchecked rather than compared with
+				// some later read the order may have moved by then
+				self._rat_order_sent = null;
 				return check_locks();   // unreadable -> skip
+			}
 
 			let live = (d.mode_preference != null) ? (d.mode_preference & nasmod.MODE_ALL) : null;
 
@@ -296,7 +359,14 @@ export function validate(self, log, cb)
 					want & nasmod.MODE_ALL, live);
 			}
 
-			for (let w in rat_order_warnings(self.config, d, modem_common.mode_rats(self)))
+			// the init's own write of the order (modem_init_qmi
+			// step_confnet_modes), checked here on the read validate makes anyway
+			if (self._rat_order_sent) {
+				rat_order_learn(self, self._rat_order_sent, d.acquisition_order, log);
+				self._rat_order_sent = null;
+			}
+
+			for (let w in rat_order_warnings(self.config, d, modem_common.mode_rats(self), !!rat_order_kept(self)))
 				push(self.config_warnings, w);
 
 			// network selection: config pins a PLMN -> expect manual; the GET
