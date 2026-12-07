@@ -624,7 +624,7 @@ export function create(opts)
 
 			if (err) {
 				log('warn', sprintf('attach profile %d read failed: %J', index, err));
-				return done(false);
+				return done(false, err);
 			}
 
 			// The attach profile carries what the CONFIG says, always: an unset
@@ -746,8 +746,10 @@ export function create(opts)
 					for (let f in flags)
 						delete rest[f.key];
 
+					// nothing left to write: still hand the error back, so a
+					// firmware busy with a new card (81) is retried by the caller
 					if (length(rest) == 1)
-						return done(false);
+						return done(false, e2);
 
 					return write(rest);
 				}
@@ -761,7 +763,10 @@ export function create(opts)
 					// never reach the profile at all.
 					self.modem._attach_pass = m.password;
 
-				done(!e2);
+				// the error goes back as the second argument: the caller
+				// tells a firmware that is busy with the card (and answers
+				// again in a few seconds) from one that refuses for good
+				done(!e2, e2);
 			});
 
 			write(mod);

@@ -2022,6 +2022,39 @@ ok(_all_done, sprintf('every scenario ran (%d of %d) — the pump did not run ou
 	ctx2.ensure_attach_profile(1, () => null);
 	eq(length(mods), 1, 'attach: ...and not again on the next bring-up');
 
+	// a refused write hands its error to the caller, which retries a firmware
+	// still busy with a new card (QMI 81, modem.uc reapply_sim) and nothing else
+	let busy_wds = { request: (name, args, cb) => {
+		if (name == 'GET_PROFILE_SETTINGS')
+			return cb(null, { apn: 'old', pdp_type: 3, auth: 0, username: '' });
+		cb({ error: 'qmi', result: 1, code: 81 }, null);
+	} };
+	let got = null;
+
+	context_mod.create({
+		name: 'atp-busy',
+		modem: { wds_cfg: busy_wds, config: {}, alloc: () => null, attach_context: () => null },
+		config: { apn: 'internet', pdp_type: 'ipv4v6' },
+		deps: { log: () => null, on_event: () => null },
+	}).ensure_attach_profile(1, (ch, err) => { got = [ ch, err?.code ]; });
+	eq(got, [ false, 81 ], 'attach: a refused write reports false and the QMI error');
+
+	// ...also when only profile flags were to change and the fallback that
+	// drops them is left with nothing to write. That needs a write without a
+	// pdp TLV, which only a pdp_type outside PDP_MAP gives (want_pdp null).
+	got = null;
+	context_mod.create({
+		name: 'atp-busy-flags',
+		modem: { wds_cfg: { request: (name, args, cb) => {
+			if (name == 'GET_PROFILE_SETTINGS')
+				return cb(null, { apn: 'internet', pdp_type: 3, auth: 0, username: '', prefix_delegation: 0 });
+			cb({ error: 'qmi', result: 1, code: 81 }, null);
+		} }, config: {}, alloc: () => null, attach_context: () => null },
+		config: { apn: 'internet', pdp_type: 'other', ipv6_pd: '1' },
+		deps: { log: () => null, on_event: () => null },
+	}).ensure_attach_profile(1, (ch, err) => { got = [ ch, err?.code ]; });
+	eq(got, [ false, 81 ], 'attach: ...also when only flags were to change');
+
 	// ...but a write that FAILED must not latch: the credential would then never
 	// reach the profile on any later retry with this modem object
 	let failing = { request: (name, args, cb) => {

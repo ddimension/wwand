@@ -3098,6 +3098,87 @@ scenario('sim-reapply-ps-reattach', {
 		   'ps-reattach: the radio was never cycled');
 	});
 
+// Right after a card change the firmware answers the attach-profile write with
+// EXTENDED_INTERNAL (81) while it loads that card's carrier config (RG502Q on the
+// NR7101, 2026-12-06, for about 15 s). The write is retried after
+// `attach_busy` and the re-attach then runs as usual; a modem that keeps
+// answering 81 is given up on after four retries, without a re-attach.
+let busy = { calls: 0, actions: [], gave_up: {} };
+
+scenario('sim-reapply-attach-busy-retry', {
+	handlers: base_handlers({
+		ATTACH_DETACH: (args) => {
+			push(busy.actions, args.action);
+			return {};
+		},
+	}),
+	timing: { attach_busy: 30 },
+	guard_ms: 4000,
+	setup: (mock, modem, finish) => {
+		let poll = null;
+
+		poll = uloop.timer(10, () => {
+			if (modem.state != 'READY') {
+				poll.set(10);
+				return;
+			}
+
+			let ctx;
+
+			ctx = {
+				name: 'wwan0', state: 'CONNECTED',
+				config: { auto: true, profile: 1 },
+				ensure_attach_profile: (index, cb) => {
+					busy.calls++;
+					if (busy.calls <= 2)
+						return cb(false, { error: 'qmi', result: 1, code: 81 });
+					cb(true);
+				},
+				down: (cb, reason) => {
+					ctx.state = 'IDLE';
+					cb(null);
+				},
+			};
+
+			modem.contexts = [ ctx ];
+			modem.reapply_sim(() => {
+				busy.done = true;
+
+				// a firmware that never stops answering 81
+				let n = 0;
+
+				ctx.ensure_attach_profile = (index, cb2) => {
+					n++;
+					cb2(false, { error: 'qmi', result: 1, code: 81 });
+				};
+				modem.reapply_sim(() => {
+					busy.gave_up = { tries: n };
+
+					// any other error is not retried
+					let m = 0;
+
+					ctx.ensure_attach_profile = (index, cb3) => {
+						m++;
+						cb3(false, { error: 'qmi', result: 1, code: 10 });
+					};
+					modem.reapply_sim(() => {
+						busy.other = m;
+						finish();
+					});
+				});
+			});
+		});
+	},
+}, '__never__',
+	(modem, mock, events) => {
+		eq(busy.calls, 3, 'attach-busy: two refusals with QMI 81, the third write lands');
+		eq(busy.actions, [ 2, 1 ], 'attach-busy: ...and the re-attach runs after it');
+		eq(busy.done, true, 'attach-busy: reapply completes');
+		eq(busy.gave_up.tries, 5, 'attach-busy: a modem that keeps answering 81 gets four retries, then no more');
+		eq(busy.actions, [ 2, 1 ], 'attach-busy: ...and no re-attach for it');
+		eq(busy.other, 1, 'attach-busy: any other error is not retried');
+	});
+
 // A second ATTACH_DETACH sent into the detach transition is answered NO_EFFECT
 // (26) even though the modem ends up PS-detached: observed on the RG502Q,
 // 2026-11-05, where accepting it left the interface IDLE with "EMM detached".

@@ -11,6 +11,17 @@ state buried at the top invites reading a months-old entry as present tense.
 
 ## Open threads (2026-11-27) — where the next session picks up
 
+- **Attach profile after a card change (2026-12-07).** Right after a card
+  change (a remote SIM coming up on the NR7101's RG502Q, 2026-12-06) the
+  firmware loads that card's carrier config, rewrites profile 1 itself and
+  answers the profile read and write with QMI 81 (EXTENDED_INTERNAL) for about
+  15 s. wwand gave up on the first refusal, so the attach went out with the
+  carrier config's APN ("service option not subscribed") until a later reapply
+  happened to come. `modem.uc reapply_sim` now retries an 81 up to four times,
+  `attach_busy` (5 s) apart, then re-attaches as usual; any other error is not
+  retried. Host-tested; the HW rerun (rsim relay to the NR7101) is still open.
+  The init path (`modem_init_qmi.uc attach_profile_go`) does not retry: 81 was
+  seen only after a card change.
 - **RAT order and NR bands on the T99W175 (2026-12-06, #75).** On the
   EliteBook's T99W175 (F0.0.0.3.0.GC.003) the firmware accepts EVERY
   acquisition order and keeps its own, one without NR too (it even turns
