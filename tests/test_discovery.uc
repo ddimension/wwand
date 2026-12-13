@@ -841,6 +841,24 @@ uloop.run();
 		'/dev/wwan0qmi0', 'wwan: parent (PCI function) prefix matches too');
 	eq(discovery.device_for_usb_path('platform/nope/mhi9', fx), null,
 		'wwan: a different path does not match');
+
+	// the real glob order: wwan1mbim0 sorts before wwan1qmi0. A path anchor
+	// must still bind the QMI port — on the qcom-sdx55m profile (Dell RM500Q-GL,
+	// J3455 2026-12-13) the MBIM session moves no data at all.
+	let fx_order = { ...fx,
+		glob: (p) => (p == '/sys/class/wwan/*')
+			? [ '/sys/class/wwan/wwan0at0', '/sys/class/wwan/wwan0mbim0', '/sys/class/wwan/wwan0qmi0' ]
+			: [],
+	};
+	eq(discovery.device_for_usb_path(MHI_PATH, fx_order), '/dev/wwan0qmi0',
+		'wwan: path binding prefers the QMI port even when MBIM enumerates first');
+	let fx_mbim_only = { ...fx,
+		glob: (p) => (p == '/sys/class/wwan/*')
+			? [ '/sys/class/wwan/wwan0at0', '/sys/class/wwan/wwan0mbim0' ]
+			: [],
+	};
+	eq(discovery.device_for_usb_path(MHI_PATH, fx_mbim_only), '/dev/wwan0mbim0',
+		'wwan: path binding takes the MBIM port when there is no QMI one');
 })();
 
 // MBIM-only MHI modem (HW-reported: RM520N on PCIe exposes wwan0at0 +

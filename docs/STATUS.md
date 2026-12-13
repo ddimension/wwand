@@ -11,6 +11,18 @@ state buried at the top invites reading a months-old entry as present tense.
 
 ## Open threads (2026-11-27) — where the next session picks up
 
+- **Several PCIe modems on one box (2026-12-13).** The J3455 now carries an
+  FM350 (mtk_t7xx), a Dell X62 and a Dell RM500Q-GL (mhi-pci-generic), each
+  bound by `option path`. Two defects showed up and are fixed: a modem with no
+  wwan AT port took the first `/dev/wwan*at*` on the host, so the RM500Q and
+  the X62 queued AT on the X62's port and the FM350 was taken for a PPP modem
+  (`atcmd.uc find_mhi_at` is now scoped to the modem's own wwan devices); and
+  a `path` binding took the MBIM port where a QMI one exists, which on the
+  RM500Q connects and moves nothing (`discovery.uc device_for_usb_path` now
+  prefers QMI). HW-checked after a cold boot: FM350 and RM500Q (QMI) carry
+  data, wwan numbering moved and the bindings held. On that board a modem
+  reset or a warm reboot leaves both MHI/t7xx modems dead until power is cut,
+  so the RM500Q runs with `rsim_sap_auto 0` (the rsim EFS step resets it).
 - **Attach profile after a card change (2026-12-07).** Right after a card
   change (a remote SIM coming up on the NR7101's RG502Q, 2026-12-06) the
   firmware loads that card's carrier config, rewrites profile 1 itself and

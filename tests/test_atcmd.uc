@@ -1000,6 +1000,34 @@ eq(atcmd.find_mhi_at(fakefx.create({ globs: { '/dev/mhi_*DUN*': [ '/dev/mhi_0306
 	'/dev/mhi_0306_00.01.00_DUN', 'find_mhi_at: legacy mhi_DUN node');
 eq(atcmd.find_mhi_at(fakefx.create({})), null, 'find_mhi_at: no MHI node -> null');
 
+// Several wwan modems on one host (J3455, 2026-12-13): an X62 on wwan0 with an
+// AT port, an RM500Q on wwan1 without one, an FM350 whose firmware never came
+// up (no wwan device at all). Each modem gets its OWN port or none — never the
+// other modem's.
+let multi_fx = fakefx.create({
+	globs: {
+		'/dev/wwan*at*': [ '/dev/wwan0at0' ],
+		'/dev/wwan0at*': [ '/dev/wwan0at0' ],
+		'/dev/wwan1at*': [],
+		'/sys/devices/pci0000:00/0000:00:13.2/0000:03:00.0/*/wwan/wwan*':
+			[ '/sys/devices/pci0000:00/0000:00:13.2/0000:03:00.0/mhi0/wwan/wwan0' ],
+		'/sys/devices/pci0000:00/0000:00:13.3/0000:04:00.0/*/wwan/wwan*':
+			[ '/sys/devices/pci0000:00/0000:00:13.3/0000:04:00.0/mhi1/wwan/wwan1' ],
+	},
+});
+eq(atcmd.find_tty(multi_fx, '/dev/wwan0mbim0', null), '/dev/wwan0at0',
+	'find: wwan modem with its own AT port gets it');
+eq(atcmd.find_tty(multi_fx, '/dev/wwan1mbim0', null), null,
+	'find: wwan modem WITHOUT an AT port gets none, not another modem\'s');
+eq(atcmd.find_tty(multi_fx, null, null, '/sys/devices/pci0000:00/0000:00:13.2/0000:03:00.0'),
+	'/dev/wwan0at0', 'find: PCI path anchor -> the AT port of the wwan device below it');
+eq(atcmd.find_tty(multi_fx, null, null, '/sys/devices/pci0000:00/0000:00:13.3/0000:04:00.0'),
+	null, 'find: PCI path anchor of a modem without an AT port -> none');
+eq(atcmd.find_tty(multi_fx, null, null, '/sys/devices/pci0000:00/0000:00:13.1/0000:02:00.0'),
+	null, 'find: PCI path anchor with no wwan device yet (firmware down) -> none, so no PPP guess');
+eq(atcmd.find_mhi_at(fakefx.create({ globs: { '/dev/wwan10at*': [ '/dev/wwan10at0' ], '/dev/wwan1at*': [] } }),
+	[ 'wwan1' ]), null, 'find_mhi_at: scope wwan1 does not take wwan10\'s port');
+
 // NCM: `device` is a netdev name (no usbmisc anchor) — the net-class fallback
 // must find the ttys, incl. the LOCAL_PORTS role pick (MeiG SLM770A ECM: if4).
 // This is the retry path after a runtime new_id bind created the ttys late.

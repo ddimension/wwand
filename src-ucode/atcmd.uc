@@ -333,8 +333,30 @@ const ROLE_PREFERENCE = { at: 3, at2: 2, ppp: 1 };
 // character device. Probe those nodes directly (QModem probes /dev/mhi_DUN* and
 // /dev/wwan*). Modern kernels expose it via the wwan subsystem (/dev/wwanNatM);
 // older MHI stacks as /dev/mhi_<...>_DUN. Returns the first match or null.
-export function find_mhi_at(fx)
+//
+// `wwandevs` (optional) scopes the search to the AT ports of those wwan devices
+// (`[ 'wwan1' ]`): the port of ANOTHER modem is never an answer. Unscoped, the
+// first /dev/wwan*at* on the host wins, and on a box with several modems that
+// is whichever enumerated first — an X62 (wwan0, has an AT port) next to an
+// RM500Q (wwan1, has none) gave the RM500Q the X62's port, and both then
+// queued AT on one tty (HW-observed on the J3455, 2026-12-13). The kernel
+// names every port "wwan<id><type><n>" after the wwan device it hangs under
+// (wwan_core.c:489-496, Linux 6.18.55), so the device name is the scope. An
+// empty list means "this modem has no wwan AT port": null, not a guess. The
+// vendor mhi_*DUN nodes carry no such link and are not searched when scoped.
+export function find_mhi_at(fx, wwandevs)
 {
+	if (wwandevs != null) {
+		for (let w in sort([ ...wwandevs ])) {
+			let hits = sort(fx.glob(sprintf('/dev/%sat*', w)) ?? []);
+
+			if (length(hits))
+				return hits[0];
+		}
+
+		return null;
+	}
+
 	for (let pat in [ '/dev/wwan*at*', '/dev/mhi_*DUN*', '/dev/mhi_DUN*' ]) {
 		let hits = sort(fx.glob(pat) ?? []);
 
@@ -343,6 +365,37 @@ export function find_mhi_at(fx)
 	}
 
 	return null;
+};
+
+// The wwan devices a modem's AT port may come from, for find_mhi_at():
+//   - a control port that is itself a wwan port (/dev/wwan1mbim0) -> [ 'wwan1' ];
+//   - a full sysfs base (/sys/devices/pci…/0000:04:00.0, from a `path` anchor)
+//     -> the wwan devices below it, MHI (<pci>/mhiN/wwan/wwanN) or directly
+//     under the PCI function (mtk_t7xx); [] when it has none yet;
+//   - anything else (a USB cdc-wdm, a vendor /dev/mhi_QMI node, a netdev base)
+//     -> null, the unscoped search: those carry no wwan device to scope by,
+//     and a single vendor-stack modem relies on it.
+function wwan_scope(fx, device, base_override)
+{
+	let m = match(device ?? '', /^\/dev\/(wwan[0-9]+)[a-z]/);
+
+	if (m)
+		return [ m[1] ];
+
+	if (substr(base_override ?? '', 0, 13) != '/sys/devices/')
+		return null;
+
+	let out = [];
+
+	for (let p in (fx.glob(sprintf('%s/wwan/wwan*', base_override),
+	                       sprintf('%s/*/wwan/wwan*', base_override)) ?? [])) {
+		let w = substr(p, rindex(p, '/') + 1);
+
+		if (match(w, /^wwan[0-9]+$/) && index(out, w) < 0)
+			push(out, w);
+	}
+
+	return out;
 };
 
 // The Qualcomm diagnostic (DM/DIAG) character device on a PCIe/MHI modem driven
@@ -462,9 +515,10 @@ export function find_tty(fx, device, tty_override, base_override, skip)
 	}
 
 	// no USB tty siblings: on a PCIe/MHI modem the AT port is an MHI/wwan char
-	// device instead — probe those before giving up
+	// device instead — probe those before giving up, but only this modem's
+	// (find_mhi_at, `wwandevs`)
 	if (!length(found)) {
-		let mhi = find_mhi_at(fx);
+		let mhi = find_mhi_at(fx, wwan_scope(fx, device, base_override));
 
 		return skipped(mhi) ? null : mhi;
 	}

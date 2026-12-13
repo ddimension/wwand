@@ -982,22 +982,40 @@ export function device_for_usb_path(usb_path, fx)
 
 	// PCIe/MHI (and some USB): the wwan-framework control node. MHI uses the full
 	// sysfs-path form; the bare-id form is matched too for USB wwan modems.
+	// A modem that publishes BOTH a QMI and an MBIM port gets the QMI one, the
+	// same rule preferred_wwan_port() applies to hotplug — and here it is not a
+	// matter of taste: the kernel's qcom-sdx55m profile (Dell RM500Q-GL) carries
+	// its data on IP_HW0 for mhi_net and has no IP_HW0_MBIM channel
+	// (pci_generic.c:308-322, Linux 6.18.55), so an MBIM session there connects
+	// and moves no packets (HW-observed on the J3455, 2026-12-13). Taking the
+	// first port in glob order picked wwan1mbim0, which sorts before wwan1qmi0.
+	let mbim_hit = null;
+
 	for (let p in wwan_control_ports(fx)) {
 		let link = sprintf('/sys/class/wwan/%s/device', p.name);
+		let hit = false;
 
 		if (full) {
-			if (full_path_matches(usb_path, sysfs_path_of(link, fx)))
-				return sprintf('/dev/%s', p.name);
+			hit = full_path_matches(usb_path, sysfs_path_of(link, fx));
+		}
+		else {
+			let dev = fx.readlink(link);
 
-			continue;
+			hit = dev != null &&
+			      (index(dev, sprintf('/%s:', usb_path)) >= 0 || index(dev, sprintf('/%s/', usb_path)) >= 0);
 		}
 
-		let dev = fx.readlink(link);
+		if (!hit)
+			continue;
 
-		if (dev != null &&
-		    (index(dev, sprintf('/%s:', usb_path)) >= 0 || index(dev, sprintf('/%s/', usb_path)) >= 0))
+		if (p.protocol == 'qmi')
 			return sprintf('/dev/%s', p.name);
+
+		mbim_hit ??= sprintf('/dev/%s', p.name);
 	}
+
+	if (mbim_hit)
+		return mbim_hit;
 
 	// Quectel's vendor MHI stack uses the older mhi_uci_q class instead of the
 	// kernel wwan class. Match its stable full sysfs path the same way.
