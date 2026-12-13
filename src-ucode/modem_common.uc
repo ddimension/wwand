@@ -5,6 +5,7 @@
 
 'use strict';
 
+import * as fs from 'fs';
 import * as uloop from 'uloop';
 import * as atcmd from 'wwand.atcmd';
 import * as cell_lock from 'wwand.cell_lock';
@@ -3308,4 +3309,55 @@ export function format_telemetry(o)
 		push(parts, 'limited_service');
 
 	return join(' ', parts);
+};
+
+// Who else holds the modem's control node open. cdc-wdm delivers each
+// response to ONE reader: a second process with the node open — the classic
+// is a hung `uqmi -d /dev/cdc-wdm0 …` run by hand, uqmi without `-t` having
+// no timeout of its own — silently reads the answers out from under wwand,
+// and the symptom is every request timing out ("control SYNC unanswered",
+// then the DMS/NAS/WDS allocations) with nothing in the log naming a cause.
+// netifd's own qmi.sh bounds every uqmi call (`-t 1000`, and a commented
+// "timeout 3s for first call to avoid hanging uqmi"), so the holder is
+// almost always a diagnostic someone left behind, not the stock proto
+// script. Field-observed 2026-12-13 on a 25.12.6 install: one hung uqmi
+// from an operator probe kept the modem cycling ABSENT↔INIT_SERVICES for
+// an hour with no hint; killing it by pid connected the modem on the next
+// retry. /proc says who holds the node — this asks it, at the moment the
+// transport goes quiet, because nothing else in the symptom does.
+//
+// Returns [{ pid, cmd }] — other processes with `path` open, this process
+// excluded (its own fd holds the node by design). `sys` (tests) overrides
+// the /proc accessors, as the rsim plugin does for its command runners.
+export function device_holders(path, sys)
+{
+	if (!path)
+		return [];
+
+	let rdlink = sys?.readlink ?? fs.readlink;
+	let glob = sys?.glob ?? ((p) => fs.glob(p) ?? []);
+	let rdfile = sys?.readfile ?? fs.readfile;
+
+	// /proc/self resolves to the pid of the process asking — ours
+	let self = +(rdlink('/proc/self') ?? 0);
+	let out = [];
+
+	for (let fd in glob('/proc/[0-9]*/fd/*')) {
+		let pid = +(match(fd, /^\/proc\/([0-9]+)\//)?.[1] ?? 0);
+
+		if (!pid || pid == self)
+			continue;
+
+		if (rdlink(fd) != path)
+			continue;
+
+		push(out, {
+			pid: pid,
+			// NUL-separated, with a trailing NUL: the empty tail would join
+			// into a trailing space, so the empties drop out first
+			cmd: join(' ', filter(split(rdfile(sprintf('/proc/%d/cmdline', pid)) ?? '', '\x00'), length)),
+		});
+	}
+
+	return out;
 };
