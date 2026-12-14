@@ -94,9 +94,47 @@ wwand_modules_loadable() {
 	return 0
 }
 
+# A proto handler that arrives while netifd is already running is INVISIBLE
+# to it: netifd scans /lib/netifd/proto/ once, at its own start, and no
+# reload re-scans it. Installing onto a running router is the feed's whole
+# model, so this window is every first install: `apk add wwand-qmi`, write
+# the interface, `ubus call network reload; ifup` — and netifd runs the
+# section as proto "none" (its fallback for an unknown protocol: ifstatus
+# shows "proto": "none" with the l3_device set and l3 up, no setup ever
+# runs, nothing is logged), while `wwandctl up` answers no_such_context,
+# the proto shim never being called either. Field-observed 2026-12-13 on a
+# 25.12.6 install; `/etc/init.d/network restart` fixes it and nothing
+# shorter does. START=19 above is not a false alarm at boot: netifd (S20)
+# has not begun, the ubus call finds no object, the check stays silent.
+wwand_netifd_proto_check() {
+	local iface proto
+
+	# named sections only, as in shutdown() below: uci refuses dashes, and
+	# anonymous sections print as @interface[N], which this sed skips
+	for iface in $(uci -q show network 2>/dev/null | \
+	    sed -n "s/^network\.\([a-zA-Z0-9_]*\)\.proto='wwand'\$/\1/p"); do
+		proto=$(ubus -t 2 call "network.interface.$iface" status 2>/dev/null | \
+			sed -n 's/.*"proto": *"\([^"]*\)".*/\1/p' | head -1)
+
+		# empty: netifd has not loaded the section at all — a config reload
+		# it owns will bring it. Anything but wwand: the section is loaded
+		# and the proto handler behind it was never registered.
+		[ -n "$proto" ] && [ "$proto" != "wwand" ] || continue
+
+		logger -t wwand -p daemon.err \
+			"interface $iface is configured as proto wwand but netifd runs it as proto '$proto'"
+		logger -t wwand -p daemon.err \
+			"netifd scans /lib/netifd/proto only at its start, and wwand was installed while it was running — /etc/init.d/network restart, then ifup $iface"
+	done
+}
+
 start_service() {
 	# refuse rather than respawn-loop on an unreadable ucode tree
 	wwand_modules_loadable || return 1
+
+	# name the installed-after-netifd window before the modem can look dead
+	# (the daemon would idle with every ifup a no-op; see the comment above)
+	wwand_netifd_proto_check
 
 	procd_open_instance
 	procd_set_param command /usr/sbin/wwand
