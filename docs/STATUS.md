@@ -22,7 +22,14 @@ state buried at the top invites reading a months-old entry as present tense.
   prefers QMI). HW-checked after a cold boot: FM350 and RM500Q (QMI) carry
   data, wwan numbering moved and the bindings held. On that board a modem
   reset or a warm reboot leaves both MHI/t7xx modems dead until power is cut,
-  so the RM500Q runs with `rsim_sap_auto 0` (the rsim EFS step resets it).
+  so the RM500Q runs with `rsim_sap_auto 0` (the rsim EFS step resets it); the
+  X62 comes back from a `modem_reset` by itself (~20 s), the FM350 never gets
+  one (`hwops.firmware_reset_strands`). A third defect, found by hwtest there:
+  after a non-destructive restart the FM350 refuses the second ACTIVATE of its
+  live session with OperationNotAllowed (28), which wwand retried until the
+  ladder's radio cycle dropped the session. `context_mbim.uc query_connect`
+  now asks the modem on a 28 and adopts a session it reports activated;
+  HW-checked on the J3455 (restart with ping through, hwtest PASS).
 - **Attach profile after a card change (2026-12-07).** Right after a card
   change (a remote SIM coming up on the NR7101's RG502Q, 2026-12-06) the
   firmware loads that card's carrier config, rewrites profile 1 itself and

@@ -346,6 +346,28 @@ export function create(opts)
 			{ timeout: opts?.timeout, name: 'CONNECT' });
 	};
 
+	// The modem's view of this session: cb(err, { activation_state, ... }).
+	// MBIMEx v3 takes the session id alone as the query (libmbim 1.32.0,
+	// mbim_message_ms_basic_connect_v3_connect_query_new, used by
+	// mbimcli-basic-connect.c:2727-2736 when the device speaks 3.0); the v1
+	// form is the full structure (basic_connect.uc CONNECT query). The answer
+	// is read with the v1 response either way, for the reason send_connect
+	// gives.
+	let query_connect = (cb) => {
+		if (!mbimmod.mbimex_v3(self.modem.mbim))
+			return self.modem.command('CONNECT', 'query', {
+				session_id: wire_session(), activation_state: 0, voice_call_state: 0,
+				ip_type: bc.IP_TYPE_DEFAULT, context_type: bc.CONTEXT_TYPE_INTERNET,
+				nw_error: 0,
+			}, cb, { timeout: 10000 });
+
+		return self.modem.mbim.command_raw(bc.service, bc.commands.CONNECT.cid,
+			mbimmod.encode_info({ session_id: 'u32' }, { session_id: wire_session() }),
+			(err, info) => cb(err, err ? null
+				: mbimmod.decode_info(bc.commands.CONNECT.response, info)),
+			{ timeout: 10000, name: 'CONNECT', cmd_type: mbimmod.CMD_QUERY });
+	};
+
 	// best-effort DEACTIVATE of this session (shared by admin down + failure
 	// cleanup). ip_type DEFAULT / empty strings per the MBIM deactivate form.
 	let deactivate = (cb) => {
@@ -407,7 +429,10 @@ export function create(opts)
 		// no such split — v3 only appends fields after NwError, so the v1 schema
 		// reads the prefix this code uses. Found on an RM520N-GL, 2026-09-19;
 		// ModemManager makes the same choice at mm-bearer-mbim.c:1340.
-		let on_connect = (err, data) => {
+		let adopt_tried = false;
+		let on_connect;
+
+		on_connect = (err, data) => {
 			let took = !err && (data?.activation_state == bc.ACTIVATION_ACTIVATED ||
 			                    data?.activation_state == bc.ACTIVATION_ACTIVATING);
 
@@ -421,6 +446,35 @@ export function create(opts)
 					activated = true;
 
 				return;
+			}
+
+			// OperationNotAllowed (28) on an ACTIVATE can mean the session is
+			// already up: a wwand restart is non-destructive, so the session
+			// the previous daemon dialled is still held by the modem, and the
+			// FM350-GL refuses to activate it a second time where other
+			// firmware answers with the live state (HW-observed on the J3455,
+			// FM350-GL 81600.0000.00.29.23.06_GC, 2026-12-13). Treating it as a
+			// failure retried at once, never tore anything down (this attempt
+			// activated nothing), and ran into the ladder's radio cycle after
+			// eight tries — the restart cost the session after all. Ask the
+			// modem; a session it reports active is adopted as if this CONNECT
+			// had brought it up, anything else stays the failure it was.
+			if (err?.status == 28 && !adopt_tried) {
+				adopt_tried = true;
+
+				return query_connect((qerr, q) => {
+					if (gen != up_gen || self.state != 'ACTIVATING')
+						return;
+
+					if (!qerr && q?.activation_state == bc.ACTIVATION_ACTIVATED) {
+						log('notice', sprintf('session %d is already active on the modem — adopting it',
+							wire_session()));
+
+						return on_connect(null, q);
+					}
+
+					self._fail({ stage: 'connect', err: err });
+				});
 			}
 
 			if (err)

@@ -200,7 +200,7 @@ export function create(opts)
 		// is the one backend where that has to be said. QMI builds only the
 		// requested family's clients (context.uc:188 wanted_families), so a
 		// v4-only context has no v6 client to report anything at all. MBIM
-		// sends the effective type as CONNECT's ip_type (context_mbim.uc:380)
+		// sends the effective type as CONNECT's ip_type (context_mbim.uc:402)
 		// and a conforming modem answers in kind — though its builder would
 		// take a v6 half if one came back anyway (context_mbim.uc:154), so that
 		// is protocol trust rather than a structural guarantee. Codex review

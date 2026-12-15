@@ -419,7 +419,58 @@ let scenario_refresh_refused = {
 	},
 };
 
-let scenarios = [ scenario_flow, scenario_zero_rx, scenario_zero_counters, scenario_v6_iid, scenario_fail_reason, scenario_refresh_refused ];
+// --- scenario 6: a session the previous daemon left up is adopted -----------
+//
+// A wwand restart keeps the modem's sessions; the FM350-GL then answers the
+// new daemon's ACTIVATE with OperationNotAllowed (28) instead of the live
+// state, and that was retried until the ladder cycled the radio (J3455,
+// 2026-12-13). The query that follows must adopt an active session — one
+// ACTIVATE, no DEACTIVATE — and leave a refused one a failure with its 28.
+let s6_connect = (active) => (args, meta) => {
+	if (meta.kind == 'query')
+		return { session_id: args.session_id,
+		         activation_state: active ? bc.ACTIVATION_ACTIVATED : bc.ACTIVATION_DEACTIVATED,
+		         voice_call_state: 0, ip_type: 1,
+		         context_type: bc.CONTEXT_TYPE_INTERNET, nw_error: 0 };
+
+	return (args.activation_command == bc.ACTIVATION_CMD_ACTIVATE)
+		? { __error: 28 }
+		: { session_id: args.session_id, activation_state: bc.ACTIVATION_DEACTIVATED,
+		    voice_call_state: 0, ip_type: 0,
+		    context_type: bc.CONTEXT_TYPE_INTERNET, nw_error: 0 };
+};
+
+let s6_calls = (mock, kind) => length(filter(mock.calls, (c) => c.name == 'CONNECT' && c.kind == kind));
+
+let scenario_adopt_live = {
+	name: 's6_adopt_live',
+	handlers: () => base_handlers({ CONNECT: s6_connect(true) }),
+	run: (env) => {
+		env.ctx.up((err, settings) => {
+			eq(err, null, 'adopt: a session already active on the modem is taken over');
+			eq(env.ctx.state, 'CONNECTED', 'adopt: ...and the context is CONNECTED');
+			eq(settings?.ipv4?.addr, '192.0.2.112', 'adopt: ...with the modem\'s IP configuration');
+			eq([ s6_calls(env.mock, 'set'), s6_calls(env.mock, 'query') ], [ 1, 1 ],
+				'adopt: one ACTIVATE, one query, no DEACTIVATE');
+			env.finish();
+		});
+	},
+};
+
+let scenario_adopt_refused = {
+	name: 's6_adopt_refused',
+	handlers: () => base_handlers({ CONNECT: s6_connect(false) }),
+	run: (env) => {
+		env.ctx.up((err) => {
+			ok(err != null, 'adopt: a 28 on a session that is not active stays a failure');
+			eq(env.ctx.status()?.last_error?.code, 28, 'adopt: ...reported with its status');
+			eq(s6_calls(env.mock, 'query'), 1, 'adopt: ...after one query');
+			env.finish();
+		});
+	},
+};
+
+let scenarios = [ scenario_flow, scenario_zero_rx, scenario_zero_counters, scenario_v6_iid, scenario_fail_reason, scenario_refresh_refused, scenario_adopt_live, scenario_adopt_refused ];
 let current = 0;
 
 function run_next() {

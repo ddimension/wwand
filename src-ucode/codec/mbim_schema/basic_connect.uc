@@ -476,6 +476,16 @@ export const commands = {
 				compression: 'u32', auth_protocol: 'u32', ip_type: 'u32',
 				context_type: 'uuid',
 			},
+			// The v1 query carries the whole MBIM_CONNECT_INFO with only the
+			// session id meaningful (libmbim 1.32.0 mbim-service-basic-connect.json
+			// "Connect" query; mbim_message_connect_query_new in
+			// mbimcli-basic-connect.c sends UNKNOWN/NONE/DEFAULT/internet/0). The
+			// MBIMEx v3 query is the session id alone (context_mbim.uc
+			// query_connect).
+			query: {
+				session_id: 'u32', activation_state: 'u32', voice_call_state: 'u32',
+				ip_type: 'u32', context_type: 'uuid', nw_error: 'u32',
+			},
 			response: {
 				session_id: 'u32', activation_state: 'u32', voice_call_state: 'u32',
 				ip_type: 'u32', context_type: 'uuid', nw_error: 'u32',
