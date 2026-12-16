@@ -2463,4 +2463,40 @@ eq(mc.resolve_diag_port({ config: {}, device: '/dev/cdc-wdm0' }, diag_fx(), null
 	eq(other.at_layers, null, 'preserve_serving: ...not onto another serving layer');
 }
 
+// --- device_holders (a second cdc-wdm reader is the un-named cause of a
+// transport that answers nothing — see modem_common.uc) ----------------------
+// The /proc accessors are injected, so the shape of /proc is ours to draw:
+// two foreign pids, one holding the node and one holding something else,
+// plus /proc/self pointing at one of them (the daemon itself — excluded).
+
+let proc_pids = {
+	'2311': '/dev/cdc-wdm0',
+	'2312': '/dev/ttyUSB2',
+	'2313': '/dev/cdc-wdm0',   // the daemon's own fd: /proc/self -> 2313
+};
+
+let fake_sys = {
+	readlink: (p) => (p == '/proc/self') ? '2313'
+		: (match(p, /^\/proc\/(\d+)\/fd\/\d+$/)?.[1] in proc_pids) ? proc_pids[match(p, /^\/proc\/(\d+)\/fd\/\d+$/)?.[1]]
+		: null,
+	glob: (p) => [ '/proc/2311/fd/3', '/proc/2312/fd/4', '/proc/2313/fd/5' ],
+	readfile: (p) => (p == '/proc/2311/cmdline') ? 'uqmi\x00-d\x00/dev/cdc-wdm0\x00--sync\x00'
+		: (p == '/proc/2313/cmdline') ? 'ucode\x00/usr/sbin/wwand\x00'
+		: '',
+};
+
+let holders = mc.device_holders('/dev/cdc-wdm0', fake_sys);
+eq(length(holders), 1, 'device_holders: one foreign holder of the node');
+eq(holders[0]?.pid, 2311, 'device_holders: its pid');
+eq(holders[0]?.cmd, 'uqmi -d /dev/cdc-wdm0 --sync', 'device_holders: its cmdline, NULs to spaces');
+
+eq(length(mc.device_holders('/dev/ttyUSB2', fake_sys)), 1, 'device_holders: another node finds its own holder');
+eq(length(mc.device_holders('/dev/cdc-wdm9', fake_sys)), 0, 'device_holders: a node nobody holds finds nobody');
+eq(length(mc.device_holders(null, fake_sys)), 0, 'device_holders: no path, no scan');
+
+// the real /proc, run against this very test process: the interpreter holds
+// its own fds, and the node it holds is not a cdc-wdm path — the scan must
+// come back empty rather than crash, and must not report the test itself
+eq(length(mc.device_holders('/proc/self/exe')), 0, 'device_holders: live /proc scan of a node the process itself does not hold');
+
 done('test_modem_common');
