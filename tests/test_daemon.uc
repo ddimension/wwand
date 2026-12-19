@@ -4130,6 +4130,20 @@ eq(am_opts.m0?.datapath?.mux_auto, false,
 	order = [];
 	d.apply_config(net('1'));
 	eq(order, [ 'stop:2', 'create:3' ], 'retire: no active session — stopped and restarted at once');
+
+	// a plugin's option set in the same reload as a change that retires the
+	// modem: the modem starts after that reload's step 4, so its entry must
+	// take the options from the config it starts with
+	d.contexts.wan.ctx.state = 'CONNECTED';
+	downs = [];
+	let net_ext = (mux, feat) => config.parse({ network: {
+		m0:  { '.type': 'wwand_modem', device: '/dev/mock0', protocol: 'qmi', feat: feat },
+		wan: { '.type': 'interface', proto: 'wwand', modem: 'm0', device: 'wwand0', apn: 'a', mux_id: mux },
+	} }, { ext_options: [ 'feat' ] });
+	d.apply_config(net_ext('0', '1'));
+	ok(d._retiring.m0 != null, 'retire ext: the modem is retiring');
+	downs[0]();
+	eq(d.modems.m0?.ext, { feat: '1' }, 'retire ext: the restarted entry carries the option of that reload');
 	d.shutdown();
 })();
 

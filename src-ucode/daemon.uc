@@ -1564,7 +1564,7 @@ export function create(opts)
 	// driver bound yet, which is the `unknown` path, and that rebuild reset the
 	// outage clock so the reboot rung could never be reached (found by audit,
 	// 2026-09-07; the reboot rung is the one that recovered the NR7101).
-	let carry_over = (name) => {
+	let carry_over = (name, cfg) => {
 		let prev = self.modems[name];
 
 		return {
@@ -1582,8 +1582,14 @@ export function create(opts)
 			// reload only, so a rebuild between reloads — every hotplug re-add
 			// after a modem reset — must keep them, or the plugin sees the
 			// modem as unconfigured (HW-found on 245, 2026-09-27: a remote SIM
-			// session ended after the modem reset that allowed SIM Access)
-			ext: prev?.ext,
+			// session ended after the modem reset that allowed SIM Access).
+			// No entry before it means a reload restarted the modem through
+			// stop_modem's retire, which starts it AFTER that reload's step 4
+			// stamped the others: its options come from the config it is
+			// started with, or a plugin option set in the same commit as a
+			// restarting change (a new sim_slot) is lost until the next reload
+			// (HW-found on 245, 2026-12-19: simauth_user next to sim_slot)
+			ext: prev ? prev.ext : (cfg?.ext ?? {}),
 			// when the serial-only reading started, so the settle window in
 			// start_modem is a window and not a fresh countdown per rebuild
 			_ppp_since: prev?._ppp_since,
@@ -3653,7 +3659,7 @@ export function create(opts)
 				l3_name: l3name ?? null, modem: null, protocol: null,
 				control_note: sprintf('device %s is owned by interface %s (proto %s) — %s',
 					claim.device, claim.interface, claim.proto, hint),
-				...carry_over(name),
+				...carry_over(name, cfg),
 			};
 
 			return;
@@ -3676,7 +3682,7 @@ export function create(opts)
 				muxinfo: muxinfo, l3_name: l3name ?? null, modem: null, protocol: null,
 				control_note: sprintf('unknown control protocol on %s (%s) — set `option protocol`',
 					control.device, drv ? sprintf('driver %s', drv) : 'no driver bound'),
-				...carry_over(name),
+				...carry_over(name, cfg),
 			};
 
 			return;
@@ -3691,7 +3697,7 @@ export function create(opts)
 			modem: null,
 			protocol: control?.protocol,
 			// the reload signature and the outage state — see carry_over()
-			...carry_over(name),
+			...carry_over(name, cfg),
 		};
 
 		self.modems[name] = entry;
