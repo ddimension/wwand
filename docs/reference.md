@@ -3450,6 +3450,10 @@ core knowing them by name (`plugins.uc`). A plugin is a plain script at
   `modem_at(ref, command, cb, timeout)` sends one AT command over the
   modem's AT channel — a tty, or AT inside MBIM where there is none —
   `cb(err, { lines })`, the same path as the `modem_at` ubus method.
+  `modem_apdu(ref, op, params, cb)` and `modem_sim_auth(ref, params, cb)`
+  are the `modem_apdu` and `modem_sim_auth` ubus methods (same arguments
+  and answers), for a plugin that answers a narrow question of the card for
+  a client — an AKA run, say — without handing the raw channel out.
   `modem_radio(ref, on, cb)` parks the modem's radio (low power) or wakes
   it, as `option lowpower` does — the modem then takes the lost
   registration as intended; `unsupported` on a backend without it. The
@@ -3487,6 +3491,21 @@ core knowing them by name (`plugins.uc`). A plugin is a plain script at
   card, `sim_changed` runs the full card-change process for a different
   one. This is the plugin card-identity interface; entering a PIN for such
   a card is the plugin's business, not the core's.
+- **Own ubus objects:** a plugin's `ubus` map, `{ 'wwand.<name>': { <method>:
+  { args, call(args, ctx, cb) } } }`, is published beside `wwand` when the
+  daemon starts (`ubus.uc publish_plugins`). Names are `wwand.<name>` or
+  below it (`wwand.<name>.<x>`); any other name is refused with a warning, so
+  a plugin cannot take an object another package owns. Every method also
+  accepts `ubus_rpc_session`; the plugin gets `ctx { session, user }` instead
+  of the id, `user` being the rpcd login's name (session value `username`),
+  which is what a per-client allowlist keys on. Over HTTP uhttpd puts the
+  caller's own session there; a call without one is a local ubus call
+  (whoever ubusd lets call the object) and has `user` null — a plugin should
+  not read that as a privileged caller. Answers use the usual `{ ok, ... }` envelope; a throw answers
+  `plugin_failed`. Why not one more op behind `modem_plugin`: an object of
+  its own is granted in the plain `ubus` scope of an rpcd ACL, so a remote
+  client can be given that object and nothing else of wwand — `modem_plugin`
+  would reach every plugin whose `wwand-plugin` scope the ACL also lists.
 - **ubus:** `modem_plugin` reaches `ops`; `modem_plugin_status` reaches only
   `read_ops`. A call from a LuCI login (it carries `ubus_rpc_session`) is
   also checked with rpcd under a scope of wwand's own — scope

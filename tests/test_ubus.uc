@@ -7,7 +7,7 @@
 
 import { eq, ok, done } from './lib/check.uc';
 import * as uloop from 'uloop';
-import { defer, publish } from 'wwand/ubus.uc';
+import { defer, publish, publish_plugins } from 'wwand/ubus.uc';
 
 uloop.init();
 
@@ -144,6 +144,43 @@ uloop.run();
 	asked = [];
 	eq(mk('', 'ims', 'modem_plugin'), { ok: true, done: true }, 'plugin scope: no session (root, wwandctl) passes');
 	eq([ length(asked), calls[length(calls) - 1][3] ], [ 0, false ], 'plugin scope: ...without asking rpcd, ctx.session false');
+}
+
+// a plugin's own ubus object: published under its name, every method takes
+// ubus_rpc_session, the plugin sees { session, user } instead of the id, and
+// a throw answers plugin_failed instead of ending the daemon
+{
+	let objs = {}, sessions = { 'sid-a': { values: { username: 'asterisk' } } };
+	let fake_conn = {
+		publish: (name, methods) => { objs[name] = methods; return {}; },
+		defer: (obj, method, a, cb) => (obj == 'session' && method == 'get' && sessions[a.ubus_rpc_session])
+			? cb(0, sessions[a.ubus_rpc_session]) : cb(4, null),
+	};
+	let seen = [];
+	let daemon = { plugins_ubus: () => [ { plugin: 'simauth', object: 'wwand.simauth', methods: {
+		aka: { args: { modem: '', rand: '' }, call: (a, ctx, cb) => { push(seen, [ a, ctx ]); cb(null, { res: 'r' }); } },
+		bad: { args: {}, call: (a, ctx, cb) => die('boom') },
+		nofn: { args: {} },
+	} } ] };
+	let got = publish_plugins(fake_conn, daemon, null);
+	eq(length(got), 1, 'plugin object: published');
+	let t = objs['wwand.simauth'];
+	eq(sort(keys(t)), [ 'aka', 'bad' ], 'plugin object: only methods with a call');
+	eq(t.aka.args, { modem: '', rand: '', ubus_rpc_session: '' }, 'plugin object: ubus_rpc_session declared');
+	let r = fake_req();
+	r.args = { modem: 'm0', rand: 'aa', ubus_rpc_session: 'sid-a' };
+	t.aka.call(r);
+	eq(r.replies[0], { ok: true, res: 'r' }, 'plugin object: answer in the ok envelope');
+	eq(seen[0], [ { modem: 'm0', rand: 'aa' }, { session: true, user: 'asterisk' } ], 'plugin object: no session id, the login name instead');
+	r = fake_req(); r.args = { modem: 'm0' };
+	t.aka.call(r);
+	eq(seen[1][1], { session: false, user: null }, 'plugin object: root call -> no session, no user');
+	r = fake_req(); r.args = {};
+	t.bad.call(r);
+	eq(r.replies[0]?.error, 'plugin_failed', 'plugin object: a throw answers plugin_failed');
+	r = fake_req(); r.args = { modem: 'm0', ubus_rpc_session: 'sid-gone' };
+	t.aka.call(r);
+	eq(seen[2][1], { session: true, user: null }, 'plugin object: an unknown session -> session, but no user');
 }
 
 done('test_ubus');

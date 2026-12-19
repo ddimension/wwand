@@ -6086,6 +6086,14 @@ export function create(opts)
 			// cb(err, { lines }). The same path `ubus call wwand modem_at` takes.
 			modem_at: (ref, command, cb, timeout) =>
 				self.modem_at(ref, command, (e, r) => cb(e, r), timeout),
+			// the card's raw APDU channel, as ubus modem_apdu runs it
+			// (simops.uc modem_apdu: op 'open' { aid, slot } -> { channel },
+			// 'send' { channel, apdu } -> { response }, 'close' { channel }),
+			// and the modem's own AKA (simops.uc modem_sim_auth, MBIM only).
+			// For a plugin that answers one narrow question of the card on a
+			// caller's behalf and must not hand the channel itself out.
+			modem_apdu: (ref, op, params, cb) => self.modem_apdu(ref, op, params, cb),
+			modem_sim_auth: (ref, params, cb) => self.modem_sim_auth(ref, params, cb),
 			// the modem's radio off (low power) or back on, the way `option
 			// lowpower` parks it: the modem then treats the lost registration
 			// as intended, not as a fault to recover from (modem.uc

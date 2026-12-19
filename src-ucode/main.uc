@@ -447,6 +447,10 @@ function run_daemon()
 		exit(1);
 	}
 
+	// plugins' own objects (plugins.uc plugins_ubus) — optional, a failure is
+	// logged there and the daemon runs on
+	ubus_api.publish_plugins(conn, daemon, (level, msg) => logmod.log(level, '%s', msg));
+
 	// autosetup: catch a modem that enumerated BEFORE the daemon (cold-boot race)
 	daemon.autosetup_scan();
 

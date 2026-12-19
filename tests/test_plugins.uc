@@ -373,6 +373,23 @@ eq(self.connection_token('m1'), null, 'token: null for a modem with nothing conn
 	ok(length(filter(logged, (m) => index(m, 'esim_guard failed') >= 0)) == 1, 'guard that throws -> logged');
 }
 
+// plugins_ubus: a plugin may publish only below its own name; a name taken
+// twice goes to the first plugin
+{
+	let mk = (name, ubus) => ({ name: name, options: [], mod: { create: () => ({ ubus: ubus }) } });
+	let o = { modems: {} };
+	let logged = [];
+	let m = { aka: { call: () => null } };
+	plugins.install(o, { log: (lvl, msg) => push(logged, msg), plugins: [
+		mk('simauth', { 'wwand.simauth': m, 'wwand.simauth.admin': m, 'wwand': m, 'network': m, 'wwand.simauthx': m }),
+		mk('other', { 'wwand.other': m }),
+	], deps: {} });
+	eq(map(o.plugins_ubus(), (x) => [ x.plugin, x.object ]),
+		[ [ 'simauth', 'wwand.simauth' ], [ 'simauth', 'wwand.simauth.admin' ], [ 'other', 'wwand.other' ] ],
+		'plugins_ubus: own name and below it only');
+	eq(length(filter(logged, (l) => index(l, 'refused') >= 0)), 3, 'plugins_ubus: each foreign name logged');
+}
+
 for (let f in fs.lsdir(tmp) ?? [])
 	fs.unlink(sprintf('%s/%s', tmp, f));
 fs.rmdir(tmp);

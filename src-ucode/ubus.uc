@@ -665,3 +665,79 @@ export function publish(conn, daemon, log)
 
 	return obj;
 };
+
+// publish_plugins(conn, daemon, log): the plugins' own ubus objects
+// (plugins.uc plugins_ubus), each beside 'wwand'. Returns the published
+// objects; one that fails to publish is logged and skipped, it costs the
+// daemon nothing — a plugin is optional.
+//
+// Every method accepts ubus_rpc_session (rpcd adds it to every call over
+// HTTP, and ucode refuses an undeclared argument), and the plugin sees not
+// the session id but ctx { session, user }: whether the call carried a
+// session, and whose login it is (rpcd keeps the login name as session
+// value "username", session.c rpc_handle_login :1206, and `session get`
+// returns it under "values", :727, rpcd 28faf640). The user is what a
+// plugin keys a per-client allowlist on. Over HTTP uhttpd-mod-ubus puts the
+// caller's own session id there; a call without one is a local ubus call,
+// from whoever ubusd lets call the object — not a login, not "trusted".
+export function publish_plugins(conn, daemon, log)
+{
+	let out = [];
+
+	let warn = (msg) => log ? log('warn', msg) : null;
+
+	// asynchronous, as every call out of the daemon (main.uc, the netifd
+	// calls): a blocking conn.call() would park the single uloop until rpcd
+	// answers, and the daemon could serve nothing else meanwhile.
+	// cb(username or null).
+	let user_of = (sid, cb) => {
+		if (!length(sid ?? ''))
+			return cb(null);
+
+		try {
+			conn.defer('session', 'get', { ubus_rpc_session: sid },
+				(ret, r) => cb((ret == 0) ? (r?.values?.username ?? null) : null));
+		}
+		catch (e) {
+			cb(null);
+		}
+	};
+
+	let method = (plugin, object, mname, m) => ({
+		args: { ...(m.args ?? {}), ubus_rpc_session: '' },
+		call: (req) => defer(req, (reply) => {
+			let a = { ...(req.args ?? {}) };
+			let sid = a.ubus_rpc_session;
+			delete a.ubus_rpc_session;
+
+			user_of(sid, (user) => {
+				// the same reason as at plugins.uc modem_plugin: an
+				// exception in a ubus handler ends the daemon
+				try {
+					m.call(a, { session: !!length(sid ?? ''), user: user }, ok_reply(reply));
+				}
+				catch (e) {
+					warn(sprintf('plugin %s: %s.%s failed (%s)', plugin, object, mname, e));
+					reply({ ok: false, error: 'plugin_failed', detail: sprintf('%s', e) });
+				}
+			});
+		}),
+	});
+
+	for (let o in (daemon.plugins_ubus ? daemon.plugins_ubus() : [])) {
+		let table = {};
+
+		for (let mname, m in o.methods)
+			if (type(m?.call) == 'function')
+				table[mname] = method(o.plugin, o.object, mname, m);
+
+		let obj = conn.publish(o.object, table);
+
+		if (obj)
+			push(out, obj);
+		else if (log)
+			log('err', sprintf('plugin %s: failed to publish ubus object %s', o.plugin, o.object));
+	}
+
+	return out;
+};

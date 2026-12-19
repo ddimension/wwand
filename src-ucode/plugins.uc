@@ -46,6 +46,12 @@
 //                                              // called (confine its paths)
 //       read_ops: [ 'status', ... ],           // ...and which of them the
 //                                              // read-only twin may call
+//       ubus: { 'wwand.<name>[.<x>]': {        // ubus objects of its own,
+//                 <method>: { args, call(args, ctx, cb) } } },
+//                                              // published beside 'wwand';
+//                                              // cb(err, res) as for ops,
+//                                              // ctx { session, user }: the
+//                                              // rpcd login that called, if any
 //     } }
 //
 // Why a registry and not direct imports: the core must not depend on a
@@ -460,5 +466,45 @@ export function install(self, o)
 			log('warn', sprintf('plugin %s: op %s failed (%s)', p.name, op, e));
 			cb({ error: 'plugin_failed', plugin: plugin, op: op, detail: sprintf('%s', e) });
 		}
+	};
+
+	// The ubus objects plugins publish of their own: [ { plugin, object,
+	// methods } ]. Why not one more op behind modem_plugin: rpcd grants whole
+	// objects and methods, so a login that may call modem_plugin for one
+	// plugin's API would need the wwand-plugin scope to be set up exactly
+	// right to be kept from the others. An object of its own is granted in
+	// the plain `ubus` scope, and a client (a remote host doing SIM AKA over
+	// HTTPS) gets that object and nothing else of wwand.
+	//
+	// A name must be 'wwand.<plugin>' or below it: a plugin cannot take an
+	// object another package owns (ubusd refuses a second publish of a name,
+	// and then the first package to start would win). A name taken twice is
+	// published once, for the first plugin.
+	self.plugins_ubus = function() {
+		let out = [], taken = {};
+
+		for (let p in active()) {
+			let objs = p.inst.ubus;
+
+			if (type(objs) != 'object')
+				continue;
+
+			let own = 'wwand.' + p.name;
+
+			for (let oname, methods in objs) {
+				if (oname != own && index(oname, own + '.') != 0) {
+					log('warn', sprintf('plugin %s: ubus object %s refused (must be %s or below it)', p.name, oname, own));
+					continue;
+				}
+
+				if (type(methods) != 'object' || taken[oname])
+					continue;
+
+				taken[oname] = true;
+				push(out, { plugin: p.name, object: oname, methods: methods });
+			}
+		}
+
+		return out;
 	};
 };
