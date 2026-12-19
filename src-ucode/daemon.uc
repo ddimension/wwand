@@ -6094,6 +6094,23 @@ export function create(opts)
 			// caller's behalf and must not hand the channel itself out.
 			modem_apdu: (ref, op, params, cb) => self.modem_apdu(ref, op, params, cb),
 			modem_sim_auth: (ref, params, cb) => self.modem_sim_auth(ref, params, cb),
+			// why the modem's radio is held off by a plugin ('<plugin>:
+			// <reason>', e.g. its card lent through rsim), or null — the
+			// status row's radio_held (plugins.uc plugins_radio_hold)
+			radio_hold: (ref) => self.plugins_radio_hold ? self.plugins_radio_hold(ref) : null,
+			// a notification `ev` with `data` to the subscribers of one of the
+			// plugin's own ubus objects (published by main.uc, ubus.uc
+			// publish_plugins; plugins.uc confines a plugin to its own
+			// names). Asynchronous, nobody's answer awaited. -> true when sent.
+			ubus_notify: (object, ev, data) => {
+				let ob = self.plugin_objects?.[object];
+
+				if (!ob)
+					return false;
+
+				try { return ob.notify(ev, data ?? {}) != null; }
+				catch (e) { return false; }
+			},
 			// the modem's radio off (low power) or back on, the way `option
 			// lowpower` parks it: the modem then treats the lost registration
 			// as intended, not as a fault to recover from (modem.uc

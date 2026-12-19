@@ -3454,6 +3454,14 @@ core knowing them by name (`plugins.uc`). A plugin is a plain script at
   are the `modem_apdu` and `modem_sim_auth` ubus methods (same arguments
   and answers), for a plugin that answers a narrow question of the card for
   a client — an AKA run, say — without handing the raw channel out.
+  `radio_hold(ref)` is the modem's `radio_held` (which plugin holds the
+  radio off and why, e.g. a card lent through rsim), or null.
+  `ubus_notify(object, ev, data)` sends a ubus notification through one of
+  the plugin's own objects (see "Own ubus objects"), asynchronously; it
+  returns false for a name that is not the plugin's or not published. Over
+  HTTP a client receives them from uhttpd's `GET /ubus/subscribe/<object>`
+  (an event stream; the rpcd ACL needs `":subscribe"` for the object —
+  uhttpd ubus.c uh_ubus_handle_get_subscribe :373-405, uhttpd 7b1bec45).
   `modem_radio(ref, on, cb)` parks the modem's radio (low power) or wakes
   it, as `option lowpower` does — the modem then takes the lost
   registration as intended; `unsupported` on a backend without it. The

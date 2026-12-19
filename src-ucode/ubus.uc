@@ -667,8 +667,9 @@ export function publish(conn, daemon, log)
 };
 
 // publish_plugins(conn, daemon, log): the plugins' own ubus objects
-// (plugins.uc plugins_ubus), each beside 'wwand'. Returns the published
-// objects; one that fails to publish is logged and skipped, it costs the
+// (plugins.uc plugins_ubus), each beside 'wwand'. Returns { <name>: object }
+// of those published — the daemon's plugin dep ubus_notify sends through
+// them; one that fails to publish is logged and skipped, it costs the
 // daemon nothing — a plugin is optional.
 //
 // Every method accepts ubus_rpc_session (rpcd adds it to every call over
@@ -682,7 +683,7 @@ export function publish(conn, daemon, log)
 // from whoever ubusd lets call the object — not a login, not "trusted".
 export function publish_plugins(conn, daemon, log)
 {
-	let out = [];
+	let out = {};
 
 	let warn = (msg) => log ? log('warn', msg) : null;
 
@@ -734,7 +735,7 @@ export function publish_plugins(conn, daemon, log)
 		let obj = conn.publish(o.object, table);
 
 		if (obj)
-			push(out, obj);
+			out[o.object] = obj;
 		else if (log)
 			log('err', sprintf('plugin %s: failed to publish ubus object %s', o.plugin, o.object));
 	}

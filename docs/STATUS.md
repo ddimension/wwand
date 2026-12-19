@@ -16,8 +16,10 @@ state buried at the top invites reading a months-old entry as present tense.
   an rpcd ACL can grant a remote client that one object and nothing else —
   the base for wwand-simauth (SIM identity + AKA for an Asterisk host over
   HTTPS). Plugins also get `modem_apdu` and `modem_sim_auth` as deps.
-  HW-checked on the J3455 with a throwaway plugin: published, a foreign name
-  refused, the rpcd login name passed as `ctx.user`.
+  Plugins also get `ubus_notify` (only through their own objects) and
+  `radio_hold`. HW-checked on the J3455 with a throwaway plugin and with
+  wwand-simauth: published, a foreign name refused, the rpcd login name
+  passed as `ctx.user`, calls and the event stream over uhttpd.
 - **Several PCIe modems on one box (2026-12-13).** The J3455 now carries an
   FM350 (mtk_t7xx), a Dell X62 and a Dell RM500Q-GL (mhi-pci-generic), each
   bound by `option path`. Two defects showed up and are fixed: a modem with no

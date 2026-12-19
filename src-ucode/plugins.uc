@@ -129,7 +129,14 @@ export function install(self, o)
 			for (let p in (o.plugins ?? list())) {
 				let inst = null;
 
-				try { inst = p.mod.create({ ...o.deps, log: log }); }
+				// ubus_notify bound to the plugin's own object names, the
+				// same rule plugins_ubus publishes them under
+				let own = 'wwand.' + p.name;
+				let notify = (object, ev, data) =>
+					((object == own || index(object ?? '', own + '.') == 0) && o.deps?.ubus_notify)
+						? o.deps.ubus_notify(object, ev, data) : false;
+
+				try { inst = p.mod.create({ ...o.deps, log: log, ubus_notify: notify }); }
 				catch (e) { log('warn', sprintf('plugin %s: create failed (%s)', p.name, e)); }
 
 				if (inst)

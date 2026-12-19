@@ -163,7 +163,7 @@ uloop.run();
 		nofn: { args: {} },
 	} } ] };
 	let got = publish_plugins(fake_conn, daemon, null);
-	eq(length(got), 1, 'plugin object: published');
+	eq(keys(got), [ 'wwand.simauth' ], 'plugin object: published, by name');
 	let t = objs['wwand.simauth'];
 	eq(sort(keys(t)), [ 'aka', 'bad' ], 'plugin object: only methods with a call');
 	eq(t.aka.args, { modem: '', rand: '', ubus_rpc_session: '' }, 'plugin object: ubus_rpc_session declared');

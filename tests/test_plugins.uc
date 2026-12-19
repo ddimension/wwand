@@ -390,6 +390,19 @@ eq(self.connection_token('m1'), null, 'token: null for a modem with nothing conn
 	eq(length(filter(logged, (l) => index(l, 'refused') >= 0)), 3, 'plugins_ubus: each foreign name logged');
 }
 
+// ubus_notify: a plugin reaches only its own objects
+{
+	let sent = [], dep = null;
+	let o = { modems: {} };
+	plugins.install(o, { log: () => null, plugins: [ { name: 'simauth', options: [],
+		mod: { create: (d) => { dep = d; return { ubus: { 'wwand.simauth': { x: { call: () => null } } } }; } } } ],
+		deps: { ubus_notify: (ob, ev, data) => { push(sent, [ ob, ev, data ]); return true; } } });
+	o.plugins_ubus();
+	eq([ dep.ubus_notify('wwand.simauth', 'changed', { a: 1 }), dep.ubus_notify('wwand.ims', 'changed', {}),
+	     dep.ubus_notify('wwand', 'x', {}) ], [ true, false, false ], 'ubus_notify: own object only');
+	eq(sent, [ [ 'wwand.simauth', 'changed', { a: 1 } ] ], 'ubus_notify: nothing sent for a foreign name');
+}
+
 for (let f in fs.lsdir(tmp) ?? [])
 	fs.unlink(sprintf('%s/%s', tmp, f));
 fs.rmdir(tmp);
