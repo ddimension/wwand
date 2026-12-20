@@ -11,6 +11,14 @@ state buried at the top invites reading a months-old entry as present tense.
 
 ## Open threads (2026-11-27) — where the next session picks up
 
+- **Foxconn cell lock (2026-12-20, #105).** `cell_lock.uc` has a third
+  dialect, `foxconn` (`AT^LTE_LOCK` / `AT^NR5G_LOCK`, T99W175 / Telit
+  MV31-W), after `qmi`. Its lock applies only after a modem restart, so
+  `sync` asks the daemon for one reset once any part of the write went in.
+  Built from the Telit guide quoted in the issue; read, write and release
+  HW-checked on the J3455's Dell X62 by driving that dialect alone (in normal
+  operation the X62 answers `qmi` first, and both see the same lock). Not
+  checked: a T99W175 itself, the 5G lock, and that the lock needs the restart.
 - **Plugins publish ubus objects of their own (2026-12-19).** A plugin's
   `ubus` map is published as `wwand.<name>` (or below it) beside `wwand`, so
   an rpcd ACL can grant a remote client that one object and nothing else —

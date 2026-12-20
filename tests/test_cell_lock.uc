@@ -284,6 +284,95 @@ let at_cmds = (at) => filter(at.sent, (c) => index(c, ',') >= 0);
 	eq(map(w, (x) => [ x.check, x.severity ]), [ [ 'lock_persist', 'info' ] ], 'qmi: lock_persist noted as not controllable');
 }
 
+// --- Foxconn / Telit (T99W175): formats from the MV31-W guide, #105 ----------
+
+// a modem that refuses QNWLOCK and has no NAS: the Foxconn read selects it;
+// the lock goes in PCI first, and the daemon is asked for one reset
+{
+	let lock = [];
+	let nr = null;
+	let at = fake_at({
+		'AT+QNWLOCK="common/4g"': 'ERROR',
+		'AT^LTE_LOCK?': () => [ '^LTE_LOCK: ' + join(',', map(lock, (p) => sprintf('(%d,%d)', p[0], p[1]))) ],
+		'AT^NR5G_LOCK?': () => [ nr ? sprintf('^NR5G_LOCK: (%d,%d,%d,%d)', ...nr) : '^NR5G_LOCK:' ],
+	});
+	let sent = at.send;
+	at.send = (cmd, cb, o) => {
+		let m = match(cmd, /^AT\^LTE_LOCK=(.*)$/);
+		if (m) {
+			let v = map(split(m[1], ','), (x) => +x);
+			lock = [];
+			for (let i = 0; i + 1 < length(v); i += 2) push(lock, [ v[i], v[i + 1] ]);
+		}
+		if (cmd == 'AT^LTE_LOCK') lock = [];
+		m = match(cmd, /^AT\^NR5G_LOCK=(.*)$/);
+		if (m) nr = map(split(m[1], ','), (x) => +x);
+		if (cmd == 'AT^NR5G_LOCK') nr = null;
+		return sent(cmd, cb, o);
+	};
+	let resets = [];
+	let m = { at: at, at_init_changed: (c) => push(resets, ...c),
+		config: { lock_4g: [ '6300:246', '1300:12' ], lock_5g: '100:636666:30:78' } };
+	let w = run(m);
+
+	eq(m.cell_lock_dialect, 'foxconn', 'foxconn: chosen when QNWLOCK is refused');
+	eq(filter(at.sent, (c) => match(c, /^AT\^[A-Z0-9_]+=/)),
+		[ 'AT^LTE_LOCK=246,6300,12,1300', 'AT^NR5G_LOCK=78,1,636666,100' ],
+		'foxconn: PCI before EARFCN; NR as band,scs_type,arfcn,pci');
+	eq(w, [], 'foxconn: written, no warning');
+	eq(length(resets), 1, 'foxconn: one reset asked for the lock to apply');
+	eq(resets[0]?.reset, true, 'foxconn: as a reset-needing init change');
+
+	// the next init (after that reset) reads the lock as configured
+	at.sent = []; resets = [];
+	w = run(m);
+	eq(filter(at.sent, (c) => match(c, /^AT\^[A-Z0-9_]+=/)), [], 'foxconn: lock as configured — no write');
+	eq(resets, [], 'foxconn: and no second reset');
+
+	// a lock the config no longer asks for is released by the bare command
+	at.sent = [];
+	m.config = {};
+	w = run(m);
+	eq(filter(at.sent, (c) => c == 'AT^LTE_LOCK' || c == 'AT^NR5G_LOCK'), [ 'AT^LTE_LOCK', 'AT^NR5G_LOCK' ],
+		'foxconn: release = the exec form of both commands');
+	eq(length(resets), 1, 'foxconn: the release is reset into effect too');
+}
+
+// nine cells or a PCI over 503 are refused before anything is sent; a
+// refused 5G read means no 5G lock (outside a private network, per the guide)
+{
+	let at = fake_at({ 'AT+QNWLOCK="common/4g"': 'ERROR', 'AT^LTE_LOCK?': [ '^LTE_LOCK:' ], 'AT^NR5G_LOCK?': 'ERROR' });
+	let resets = [];
+	let m = { at: at, at_init_changed: (c) => push(resets, ...c), config: { lock_4g: '6300:504', lock_5g: '1:2:30:78' } };
+	let w = run(m);
+
+	eq(filter(at.sent, (c) => match(c, /^AT\^[A-Z0-9_]+=/)), [], 'foxconn: PCI 504 not sent');
+	eq(sort(map(w, (x) => x.check)), [ 'lock_4g', 'lock_5g' ], 'foxconn: both locks reported as not applied');
+	eq(resets, [], 'foxconn: and no reset for a lock that did not go in');
+}
+
+// a release the modem still reads as locked until it restarts is reset into
+// effect all the same; a half that is invalid does not hold back the other
+{
+	let at = fake_at({ 'AT+QNWLOCK="common/4g"': 'ERROR', 'AT^LTE_LOCK?': [ '^LTE_LOCK: (246,6300)' ],
+		'AT^NR5G_LOCK?': [ '^NR5G_LOCK:' ] });
+	let resets = [];
+	let m = { at: at, at_init_changed: (c) => push(resets, ...c), config: {} };
+	let w = run(m);
+
+	eq(filter(at.sent, (c) => c == 'AT^LTE_LOCK'), [ 'AT^LTE_LOCK' ], 'foxconn: stale lock released');
+	eq(length(resets), 1, 'foxconn: release reset into effect though the read still shows the lock');
+	eq(w, [], 'foxconn: and no "could not be released" before that reset');
+
+	resets = [];
+	m = { at: fake_at({ 'AT+QNWLOCK="common/4g"': 'ERROR', 'AT^LTE_LOCK?': [ '^LTE_LOCK:' ], 'AT^NR5G_LOCK?': [ '^NR5G_LOCK:' ] }),
+		at_init_changed: (c) => push(resets, ...c), config: { lock_4g: '6300:999', lock_5g: '100:636666:30:78' } };
+	w = run(m);
+	eq(filter(m.at.sent, (c) => match(c, /^AT\^[A-Z0-9_]+=/)), [ 'AT^NR5G_LOCK=78,1,636666,100' ], 'foxconn: valid NR half written');
+	eq(length(resets), 1, 'foxconn: and reset into effect');
+	eq(map(w, (x) => [ x.check, x.severity ]), [ [ 'lock_4g', 'warn' ] ], 'foxconn: the invalid LTE half reported');
+}
+
 // --- no dialect --------------------------------------------------------------
 
 {

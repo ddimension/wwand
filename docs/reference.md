@@ -1365,6 +1365,7 @@ has not answered a read in:
 |---|---|---|
 | `quectel` | `AT+QNWLOCK="common/4g"` / `"common/5g"` | `lock_persist` → `"save_ctrl",1,1` |
 | `qmi` | NAS Set/Get Cell Config 0x00D8/0x015A, or the older 0x00AF/0x00D7 (EARFCN ≤ 65535); NR 0x010E/0x010F | the modem's own setting; `lock_persist` is reported as having no effect |
+| `foxconn` | `AT^LTE_LOCK` (≤ 8 cells, PCI ≤ 503) / `AT^NR5G_LOCK` (one cell), T99W175 / Telit MV31-W — formats from the Telit MV31-W AT guide quoted in #105, read/write/release HW-checked on a Dell X62 (2026-12-20); the X62 itself answers the `qmi` dialect first, which shares the same lock | the modem's own setting. A lock applies only after a modem restart, so wwand resets the modem once after writing one and checks it at the next init; per that guide a lock also switches the mode to LTE-only / NR5G-only, and the NR5G lock is refused outside a private network |
 
 Locks are read first and written only where they differ, in both
 directions: a configured lock is set, and a lock the config does not ask for
@@ -1372,7 +1373,9 @@ is released, because a stale lock keeps the modem searching for a cell that may
 not be there. A QMI modem syncs during its config validation, an MBIM or NCM
 modem right after its AT init. A modem no dialect answers gets a `lock_4g` /
 `lock_5g` warning ("no known cell-lock command") instead of a guess; the
-dialect in use is `cell_lock_dialect` on the modem object. Which modems
+dialect in use is `cell_lock_dialect` on the modem object. `foxconn` comes after
+`qmi`: a modem that answers the NAS cell config gets a lock that applies at once
+instead of one that needs a restart. Which modems
 answered which commands is in [qmi-beyond-libqmi.md](qmi-beyond-libqmi.md). To
 add a vendor, see [extending.md](extending.md#cell-lock-dialects).
 

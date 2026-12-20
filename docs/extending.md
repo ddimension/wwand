@@ -113,9 +113,14 @@ A cell lock is spelled differently by every modem family, so
 callers (QMI `config_check.validate`, MBIM/NCM `modem_common.run_at_init`)
 only ever call `cell_lock.sync`. The first entry whose `read` answers is the
 modem's dialect; a modem none answers gets a warning, never a guessed write.
-Today there are two: `quectel` (`AT+QNWLOCK`) and `qmi` (NAS cell config).
+Today there are three: `quectel` (`AT+QNWLOCK`), `qmi` (NAS cell config) and
+`foxconn` (`AT^LTE_LOCK` / `AT^NR5G_LOCK`). A dialect whose write takes effect
+only after a modem restart sets the optional sixth member `reset` to a note;
+once any part of a write went in, `sync` asks the daemon for one reset
+(`at_init_changed`) instead of reading the lock back, and the init after that
+reset checks it.
 
-A new family is one entry with five members:
+A new family is one entry with five members (plus the optional `reset`):
 
 ```
 const MYVENDOR = {

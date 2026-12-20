@@ -19,6 +19,10 @@
 //   persist                      'save_ctrl' when the dialect can make a lock
 //                                survive a power cycle on request (Quectel),
 //                                null when the modem decides that itself
+//   reset (optional)             a note when a written lock takes effect only
+//                                after a modem restart (Foxconn): sync then
+//                                asks the daemon for that one reset instead of
+//                                reading the lock back
 //
 // state = { lte: [ 'earfcn:pci', ... ], nr5g: 'pci:arfcn:scs:band' | null,
 //           nr5g_supported: bool } — the config's own spelling, so whether
@@ -30,7 +34,7 @@
 // else, and it is also what lets a modem without a known dialect say so
 // (`lock_4g` warning "no known cell-lock command") instead of failing quietly.
 //
-// To add a family: a new entry with these four members, placed before `qmi`
+// To add a family: a new entry with these members, placed before `qmi`
 // when its read is cheaper or more specific than the NAS one. Keep the
 // state shape — sync() below and the tests only ever see that.
 
@@ -167,6 +171,137 @@ const QUECTEL = {
 			push(cmds, 'AT+QNWLOCK="save_ctrl",1,1');
 
 		let errs = [];
+		let step;
+
+		step = (i) => {
+			if (i >= length(cmds))
+				return cb(errs);
+
+			self.at.send(cmds[i], (e) => {
+				if (e)
+					push(errs, { command: cmds[i], error: e });
+
+				step(i + 1);
+			});
+		};
+
+		step(0);
+	},
+};
+
+// --- Foxconn / Telit: AT^LTE_LOCK, AT^NR5G_LOCK ---------------------------------
+//
+// The T99W175 (sold by Telit as the MV31-W) knows no QNWLOCK. The commands
+// and their formats are from the Telit Cinterion MV31-W AT Command Reference
+// Guide as quoted in ddimension/wwand#105 (2026-12-20). HW-checked on a Dell
+// X62 (firmware FDE.F0.3.0.1.1.GC.002, 2026-12-20): read, a two-cell write,
+// the read-back "^LTE_LOCK:(246,6300),(12,1300)," and the release; unlocked
+// it says "^LTE_LOCK:Have not set cell lock before", after a release just
+// "^LTE_LOCK:". That the lock needs a restart to act is the guide's word, not
+// measured. What the guide says and this entry relies on:
+//   AT^LTE_LOCK?       ^LTE_LOCK: (<pci>,<dl_earfcn>),...   PCI FIRST
+//   AT^LTE_LOCK=<pci>,<earfcn>[,...]   up to 8 pairs, PCI 0-503
+//   AT^LTE_LOCK        releases
+//   AT^NR5G_LOCK?      ^NR5G_LOCK: (<band>,<scs_type>,<nr_arfcn>,<pci>)
+//   AT^NR5G_LOCK=<band>,<scs_type>,<nr_arfcn>,<pci>   one cell; scs_type
+//                      0..3 = 15/30/60/120 kHz
+//   AT^NR5G_LOCK       releases
+// A write or release takes effect only after the modem restarts, which is
+// why this entry carries `reset` and sync asks the daemon for one reset. The
+// guide also says a lock switches the mode preference to LTE-only / NR5G-only
+// and that the NR5G lock is refused outside a private network (^NR5G_MODE) —
+// a refused read leaves nr5g_supported false, and sync says so.
+
+// the numbers on a "^NAME: …" line, or null when the line is missing — a
+// bare OK is no answer, exactly as for QNWLOCK. No numbers at all (whatever an
+// unlocked modem prints there) reads as "no lock".
+function foxconn_numbers(lines, name)
+{
+	for (let l in (lines ?? [])) {
+		let m = match(l, regexp('^\\^' + name + ':\\s*(.*)$'));
+
+		if (!m)
+			continue;
+
+		let out = [];
+
+		for (let t in split(replace(m[1], /[() \t]/g, ''), ','))
+			if (match(t, /^[0-9]+$/))
+				push(out, +t);
+
+		return out;
+	}
+
+	return null;
+}
+
+const FOXCONN_SCS = [ 15, 30, 60, 120 ];
+
+const FOXCONN = {
+	name: 'foxconn',
+	persist: null,
+	reset: 'a Foxconn cell lock (AT^LTE_LOCK / AT^NR5G_LOCK) takes effect only after the modem restarts',
+
+	available: (self) => type(self.at?.send) == 'function',
+
+	read: (self, cb) => {
+		self.at.send('AT^LTE_LOCK?', (e4, r4) => {
+			if (e4)
+				return cb(e4);
+
+			let n = foxconn_numbers(r4?.lines, 'LTE_LOCK');
+
+			if (n == null)
+				return cb({ error: 'no_answer', detail: 'no ^LTE_LOCK line' });
+
+			let lte = [];
+
+			for (let i = 0; i + 1 < length(n); i += 2)
+				push(lte, sprintf('%d:%d', n[i + 1], n[i]));
+
+			self.at.send('AT^NR5G_LOCK?', (e5, r5) => {
+				let v = e5 ? null : foxconn_numbers(r5?.lines, 'NR5G_LOCK');
+				let khz = (length(v) == 4) ? FOXCONN_SCS[v[1]] : null;
+
+				cb(null, {
+					lte: lte,
+					nr5g: (length(v) == 4) ? sprintf('%d:%d:%s:%d', v[3], v[2], khz ?? '?', v[0]) : null,
+					nr5g_supported: v != null,
+				});
+			}, { probe: true });
+		}, { probe: true });
+	},
+
+	write: (self, log, want, plan, cb) => {
+		let cmds = [];
+		let errs = [];
+
+		if (plan.lte) {
+			let pairs = [];
+
+			for (let s in want.lte) {
+				let m = match(s, LTE_RE);
+				push(pairs, sprintf('%d,%d', +m[2], +m[1]));
+			}
+
+			if (length(pairs) > 8 || length(filter(want.lte, (s) => +match(s, LTE_RE)[2] > 503)))
+				push(errs, { command: 'AT^LTE_LOCK', error: { error: 'invalid',
+					detail: 'at most 8 cells, each PCI 0..503' } });
+			else
+				push(cmds, length(pairs) ? 'AT^LTE_LOCK=' + join(',', pairs) : 'AT^LTE_LOCK');
+		}
+
+		if (plan.nr5g) {
+			let m = want.nr5g ? match(want.nr5g, NR_RE) : null;
+			let scs = m ? index(FOXCONN_SCS, +m[3]) : -1;
+
+			if (want.nr5g && scs < 0)
+				push(errs, { command: 'AT^NR5G_LOCK', error: { error: 'invalid',
+					detail: 'the scs must be 15/30/60/120 kHz' } });
+			else
+				push(cmds, want.nr5g ? sprintf('AT^NR5G_LOCK=%d,%d,%d,%d', +m[4], scs, +m[2], +m[1]) : 'AT^NR5G_LOCK');
+		}
+
 		let step;
 
 		step = (i) => {
@@ -350,7 +485,9 @@ const QMI = {
 	}),
 };
 
-export const DIALECTS = [ QUECTEL, QMI ];
+// FOXCONN after QMI: a modem that answers the NAS cell config gets a lock
+// that applies at once (`enforce`), not one that needs a modem restart.
+export const DIALECTS = [ QUECTEL, QMI, FOXCONN ];
 
 // The order a RUNTIME lock (anchor steering) asks in: QMI first, because it
 // needs no AT port (at2_external may have handed it away) and its `enforce`
@@ -452,6 +589,34 @@ export function sync(self, log, add, cb, dialects)
 		d.write(self, log, want, plan, (errs) => {
 			for (let e in errs)
 				log('warn', sprintf('cell lock (%s): %s failed: %J', d.name, e.command ?? '?', e.error));
+
+			// A dialect whose lock applies only after a restart: what the
+			// modem reads back now may still be the OLD lock (the guide does
+			// not say which one the read shows), so the read-back below would
+			// judge the wrong state. Instead, once any half went in, the
+			// daemon resets the modem (at_init_changed) and the init after it
+			// checks the lock again. No loop: the daemon resets once per modem
+			// and setting for its whole life.
+			if (d.reset) {
+				let halves = (plan.lte ? 1 : 0) + (plan.nr5g ? 1 : 0);
+
+				if (length(errs) < halves) {
+					let set = sprintf('cell_lock %s/%s', join(',', want.lte), want.nr5g ?? '-');
+
+					if (type(self.at_init_changed) == 'function')
+						self.at_init_changed([ { note: d.reset, set: set, reset: true } ]);
+					else
+						add(plan.lte ? 'lock_4g' : 'lock_5g', 'info',
+							sprintf('%s: reset the modem for it to apply', d.reset), null, null);
+				}
+
+				for (let e in errs)
+					add(match(e.command ?? '', /NR5G/) ? 'lock_5g' : 'lock_4g', 'warn',
+						sprintf('cell lock not applied: %s failed (%s)', e.command ?? '?', e.error?.detail ?? e.error?.error ?? '?'),
+						null, null);
+
+				return cb();
+			}
 
 			d.read(self, (err, now) => {
 				now = err ? { lte: [], nr5g: null } : now;
