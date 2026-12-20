@@ -347,6 +347,53 @@ export function sms_read(modem, storage, index, cb)
 	});
 };
 
+// The messages behind a NEW-message announcement, found by the index the
+// announcing transport gave. That index is only good on the transport that sent
+// it: MBIM's Message Store Status numbers the store from 1 where the modem's AT
+// store starts at 0 (HW-observed on a Quectel RM520F-GL, MBIMEx 3.0: MBIM
+// announced 1 for the message AT+CMGR reads at 0 — ddimension/wwand#104,
+// 2026-12-20). So when `origin` is not the backend this modem reads its SMS with
+// and that backend is AT (MBIM announces, the MBIM read failed its probe and AT
+// serves the store), the index is NOT used. Over QMI (WMS on the passthrough)
+// it still is: no case of that is known, and WMS announces the message itself. The store's UNREAD messages are read through
+// that backend instead — ALL of them, each with its own index, the one a later
+// read or delete takes: listing them marks every one read (27.005 3.4.2 on
+// +CMGL), so one not reported now would never be reported, and the next
+// announcement finds the store empty. cb(err, { messages: [...], foreign: true }).
+// The same backend: cb(err, { messages: [ the one at `index` ] }), as sms_read.
+export function sms_read_announced(modem, storage, index, origin, cb)
+{
+	sms_backend(modem, (be) => {
+		if (be == origin || be != 'at')
+			return sms_read(modem, storage, index, (err, res) =>
+				cb(err, { messages: res?.message ? [ res.message ] : [] }));
+
+		// stat 0 = "REC UNREAD" (27.005 3.1, PDU mode)
+		at_prepare(modem, storage, () => {
+			modem.at.send('AT+CMGL=0', (err, res) => {
+				if (err)
+					return cb({ error: 'at', detail: err }, { messages: [], foreign: true });
+
+				let parts = [];
+
+				for (let e in parse_cmgl(res?.lines)) {
+					let m = sms_pdu.decode_deliver(e.pdu);
+					if (m) {
+						m.index = e.index;
+						m.storage = storage;
+						push(parts, m);
+					}
+				}
+
+				// a joined multipart message carries `indexes`; its first part
+				// stands for it
+				cb(null, { foreign: true, messages: map(sms_pdu.reassemble(parts),
+					(m) => ({ ...m, index: m.index ?? m.indexes?.[0] })) });
+			});
+		});
+	});
+};
+
 // Delete one message or a SET of them. `index` is a single index or an array.
 //
 // DELIBERATELY NOT "delete all", although every backend offers it: QMI's Memory

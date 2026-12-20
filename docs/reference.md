@@ -2430,7 +2430,10 @@ one single modem reset at the end of init applies them all.
 `identity` (the IMEI is known) / `identity_mismatch` (the pinned IMEI did not
 match and bring-up halted) / `ussd` (a USSD the
 network sent on its own: `text`, `action_required`, `origin`, `via`) / `sms` (a
-new SMS: `storage`, `index`, `sender`, `text`, `timestamp`, `concat`, `via`) /
+new SMS: `storage`, `index`, `sender`, `text`, `timestamp`, `concat`, `via`;
+`index` is always the slot `modem_sms_read`/`modem_sms_delete` take: a message
+announced by MBIM on a modem whose SMS run over AT is found among the store's
+unread messages, and every unread one is reported then, each with its index) /
 `cell_broadcast` (a new Cell Broadcast message: `id`, `serial`, `kind`, `name`,
 `text`, `language`) / …) and
 `wwand.context` (`{ context, interface, event }`, events `up` / `error` /

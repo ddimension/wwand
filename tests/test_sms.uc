@@ -8,6 +8,7 @@
 import { eq, ok, done } from './lib/check.uc';
 import * as sms from 'wwand/sms.uc';
 import * as simops from 'wwand/simops.uc';
+import * as sms_rx from 'wwand/sms_rx.uc';
 
 // a minimal SMS-DELIVER PDU for gsm7 "hi" (SMSC 00, sender +12, UD e834)
 const PDU_HI = [ 0x00, 0x04, 0x02,0x91,0x21, 0x00,0x00,
@@ -365,6 +366,57 @@ sms.sms_list(at_modem(INTERLEAVED), 'SM', (err, res) => {
 	eq([ taken, got ], [ [ '+4915550000003' ], { parts: 1, via: 'ims' } ], 'send: the plugin took it');
 	ops.modem_sms_send('m0', '', 'x', (e, r) => { got = e; });
 	eq(got?.error, 'invalid_argument', 'send: no number -> refused before any plugin');
+})();
+
+// An index announced by one transport, read through another (wwand#104): MBIM's
+// Message Store Status said 1, the modem's AT store holds the message at 0.
+(() => {
+	let hi = join('', map(PDU_HI, (b) => sprintf('%02X', b)));
+	let unread = [ [ 0, hi ] ], cmds = [];
+	let fat = { _sms_be: 'at', at: {
+		send: (c, cb) => {
+			push(cmds, c);
+			if (c == 'AT+CMGL=0') {
+				let lines = [];
+				for (let u in unread) {
+					push(lines, sprintf('+CMGL: %d,0,,%d', u[0], length(PDU_HI) - 1));
+					push(lines, u[1]);
+				}
+				push(lines, 'OK');
+				return cb(null, { lines: lines });
+			}
+			if (match(c, /^AT\+CMGR=/))
+				return cb(null, { lines: [ '+CMS ERROR: 321' ] });
+			cb(null, { lines: [ 'OK' ] });
+		},
+	} };
+	let got;
+
+	sms.sms_read_announced(fat, 'ME', 1, 'mbim', (e, r) => { got = [ e, r ]; });
+	eq([ got[0], got[1].foreign, map(got[1].messages, (m) => [ m.index, m.text ]) ], [ null, true, [ [ 0, 'hi' ] ] ],
+		'announced mbim, read at: the unread message, with the AT index');
+	eq(index(cmds, 'AT+CMGR=1'), -1, 'announced mbim, read at: the MBIM index is never sent to AT');
+
+	unread = [ [ 0, hi ], [ 3, hi ] ];
+	sms.sms_read_announced(fat, 'ME', 1, 'mbim', (e, r) => { got = [ e, r ]; });
+	eq(map(got[1].messages, (m) => m.index), [ 0, 3 ],
+		'announced mbim, read at: two unread -> both, each with its index (the listing marks both read)');
+
+	cmds = [];
+	sms.sms_read_announced(fat, 'ME', 5, 'at', (e, r) => { got = [ e, r ]; });
+	ok(index(cmds, 'AT+CMGR=5') >= 0 && !got[1]?.foreign, 'announced at, read at: by its own index');
+
+	// end to end through sms_rx: the event carries the AT index; none found -> no event
+	let ev = [];
+	fat._emit = (n, d) => push(ev, [ n, d ]);
+	sms_rx.arm(fat, () => null);
+	unread = [ [ 0, hi ] ];
+	fat._sms_note('mbim_stored', 1);
+	eq([ length(ev), ev[-1][0], ev[-1][1].index, ev[-1][1].text, ev[-1][1].via ], [ 1, 'sms', 0, 'hi', 'mbim' ],
+		'sms_rx: an MBIM-announced SMS is reported with the AT index and its text');
+	unread = [];
+	fat._sms_note('mbim_stored', 2);
+	eq(length(ev), 1, 'sms_rx: nothing unread -> no event with a foreign index');
 })();
 
 done('test_sms');

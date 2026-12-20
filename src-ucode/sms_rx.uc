@@ -56,14 +56,31 @@ function emit_sms(modem, m, storage, index, via)
 	});
 }
 
-// a stored message: read it, then report it (unreadable = reported by index)
+// a stored message: read it, then report it (unreadable = reported by index).
+// The index is the announcing transport's (`via`); sms_read_announced resolves
+// it to the store's own when the SMS backend is another one and reports every
+// unread message it found with that one — and nothing when it found none: the
+// message was already reported by the announcement that listed it, and an
+// index from the other numbering would name a different message.
 function stored(modem, storage, index, via)
 {
-	sms.sms_read(modem, storage, index, (err, res) => {
-		if (err || !res?.message)
+	sms.sms_read_announced(modem, storage, index, via, (err, res) => {
+		if (res?.foreign) {
+			// the lookup failed: announced, but neither text nor index known
+			if (err)
+				return modem._emit?.('sms', { storage: storage, index: null, via: via, text: null });
+
+			for (let m in res.messages)
+				emit_sms(modem, m, storage, m.index, via);
+			return;
+		}
+
+		let m = res?.messages?.[0];
+
+		if (err || !m)
 			return modem._emit?.('sms', { storage: storage, index: index, via: via, text: null });
 
-		emit_sms(modem, res.message, storage, index, via);
+		emit_sms(modem, m, storage, index, via);
 	});
 }
 
