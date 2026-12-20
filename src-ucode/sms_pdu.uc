@@ -30,7 +30,7 @@ const GSM7 = [
 // default-alphabet extension table (septet after a 0x1B escape).
 const GSM7_EXT = {
 	'10': 0x0C, '20': 0x5E, '40': 0x7B, '41': 0x7D, '47': 0x5C,
-	'60': 0x5B, '61': 0x7E, '62': 0x5D, '65': 0x7C, '101': 0x20AC   // €
+	'60': 0x5B, '61': 0x7E, '62': 0x5D, '64': 0x7C, '101': 0x20AC   // €
 };
 
 // --- byte helpers ------------------------------------------------------------

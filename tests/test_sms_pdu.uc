@@ -85,6 +85,20 @@ eq(hex(pack7(septets('hello'))), 'e8329bfd06', 'pack7: canonical hello -> e8329b
 	eq(m.text, 'ä€@', '2: gsm7 basic + escape extension');
 })();
 
+// --- 2b. '|' is extension septet 0x40 (TS 23.038 6.2.1.1), not 0x41 -------
+(function () {
+	let sp = [ 0x61, 0x1b, 0x40, 0x62 ];
+	let pdu = [ 0x00, 0x04, ...addr_intl('49123'), 0x00, 0x00,
+		bcd2(2), bcd2(1), bcd2(1), 0, 0, 0, 0x80, length(sp), ...pack7(sp) ];
+	eq(sms.decode_deliver(hex(pdu)).text, 'a|b', "2b: ESC 0x40 decodes as '|'");
+
+	let s = sms.encode_submit('0170', 'a|b');
+	eq(s[0].encoding, 'gsm7', "2b: '|' stays in GSM7");
+	let ud = uc(hex(pack7(sp)));
+	eq(substr(s[0].pdu, length(s[0].pdu) - length(ud) - 2), sprintf('%02X', length(sp)) + ud,
+		"2b: '|' is sent as ESC 0x40");
+})();
+
 // --- 3. UCS2 with a surrogate-pair emoji ------------------------------------
 (function () {
 	// "ä€" + U+1F600 (😀 -> surrogates D83D DE00)
