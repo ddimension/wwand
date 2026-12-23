@@ -19,6 +19,10 @@ state buried at the top invites reading a months-old entry as present tense.
   HW-checked on the J3455's Dell X62 by driving that dialect alone (in normal
   operation the X62 answers `qmi` first, and both see the same lock). Not
   checked: a T99W175 itself, the 5G lock, and that the lock needs the restart.
+  2026-12-21: the reporter's T99W175 (pre69) answered `qmi` first, whose NR
+  read it refuses, so `lock_5g` was "not applied (qmi)"; `probe` now prefers
+  a dialect that can lock 5G when one is configured. His `lock_5g` carried
+  the scs as the modem's index (1), not kHz.
 - **Plugins publish ubus objects of their own (2026-12-19).** A plugin's
   `ubus` map is published as `wwand.<name>` (or below it) beside `wwand`, so
   an rpcd ACL can grant a remote client that one object and nothing else —

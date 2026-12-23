@@ -373,6 +373,32 @@ let at_cmds = (at) => filter(at.sent, (c) => index(c, ',') >= 0);
 	eq(map(w, (x) => [ x.check, x.severity ]), [ [ 'lock_4g', 'warn' ] ], 'foxconn: the invalid LTE half reported');
 }
 
+// a modem with two dialects: QMI answers the LTE reads but refuses the NR one,
+// AT^NR5G_LOCK answers — a configured 5G lock goes to the dialect that has one,
+// an LTE-only config stays with the first that answers (the T99W175, wwand#105)
+{
+	let mk = (cfg) => ({ at: fake_at({ 'AT+QNWLOCK="common/4g"': 'ERROR', 'AT^LTE_LOCK?': [ '^LTE_LOCK:' ],
+		'AT^NR5G_LOCK?': [ '^NR5G_LOCK:' ] }), with_nas: (cb) => cb(fake_nas({ u32: true })),
+		at_init_changed: () => null, config: cfg });
+	let m = mk({ lock_5g: '815:423130:15:1' });
+	let w = run(m);
+
+	eq(m.cell_lock_dialect, 'foxconn', 'two dialects: a 5G lock picks the one that can lock 5G');
+	eq(filter(m.at.sent, (c) => match(c, /^AT\^[A-Z0-9_]+=/)), [ 'AT^NR5G_LOCK=1,0,423130,815' ], 'two dialects: NR lock written');
+	eq(w, [], 'two dialects: no "no 5G lock" warning');
+
+	m = mk({ lock_4g: '6300:246' });
+	run(m);
+	eq(m.cell_lock_dialect, 'qmi', 'two dialects: an LTE-only lock keeps the first that answers');
+
+	// neither can lock 5G: the first that answers, and the warning names it
+	m = mk({ lock_5g: '815:423130:15:1' });
+	m.at = fake_at({ 'AT+QNWLOCK="common/4g"': 'ERROR', 'AT^LTE_LOCK?': [ '^LTE_LOCK:' ], 'AT^NR5G_LOCK?': 'ERROR' });
+	w = run(m);
+	eq(m.cell_lock_dialect, 'qmi', 'two dialects, no 5G anywhere: the first that answers');
+	eq(map(w, (x) => x.check), [ 'lock_5g' ], 'two dialects, no 5G anywhere: reported');
+}
+
 // --- no dialect --------------------------------------------------------------
 
 {

@@ -1375,7 +1375,11 @@ modem right after its AT init. A modem no dialect answers gets a `lock_4g` /
 `lock_5g` warning ("no known cell-lock command") instead of a guess; the
 dialect in use is `cell_lock_dialect` on the modem object. `foxconn` comes after
 `qmi`: a modem that answers the NAS cell config gets a lock that applies at once
-instead of one that needs a restart. Which modems
+instead of one that needs a restart. With `lock_5g` set, the first dialect that
+answers AND can lock 5G wins (the first that answers otherwise): the T99W175
+answers the QMI LTE reads over the MBIM passthrough but refuses its NR read, so
+its 5G lock goes through `foxconn` (#105, 2026-12-21). The scs in `lock_5g` is
+in kHz (15/30/60/120), not the modem's scs index. Which modems
 answered which commands is in [qmi-beyond-libqmi.md](qmi-beyond-libqmi.md). To
 add a vendor, see [extending.md](extending.md#cell-lock-dialects).
 

@@ -509,22 +509,42 @@ function volatile_first(self, cb)
 }
 
 // the modem's dialect and its current state: cb(dialect, state), or
-// cb(null, null) when no entry's read answers
-export function probe(self, cb, dialects)
+// cb(null, null) when no entry's read answers. With need_nr5g the first entry
+// that answers AND can lock 5G wins, the first that answers otherwise: one
+// modem can speak two dialects that differ only in the 5G half. The T99W175
+// answers the QMI LTE reads over the MBIM passthrough, refuses its NR read,
+// and has AT^NR5G_LOCK (wwand#105, 2026-12-21) — the first-answer rule left a
+// configured 5G lock unapplied there with "the modem has no 5G lock (qmi)".
+// The skipped dialect's state is dropped: that is safe only because both read
+// the SAME lock store — QMI cell config and AT^LTE_LOCK showed one lock on the
+// Dell X62 (2026-12-20). A modem with separate stores would keep a stale LTE
+// lock in the skipped one; that is not seen so far, so not handled.
+export function probe(self, cb, dialects, need_nr5g)
 {
 	let list = dialects ?? DIALECTS;
+	let first = null;
 	let next;
 
 	next = (i) => {
 		if (i >= length(list))
-			return cb(null, null);
+			return first ? cb(first[0], first[1]) : cb(null, null);
 
 		let d = list[i];
 
 		if (!d.available(self))
 			return next(i + 1);
 
-		d.read(self, (err, st) => err ? next(i + 1) : cb(d, st));
+		d.read(self, (err, st) => {
+			if (err)
+				return next(i + 1);
+
+			if (!need_nr5g || st.nr5g_supported)
+				return cb(d, st);
+
+			if (!first)
+				first = [ d, st ];
+			next(i + 1);
+		});
 	};
 
 	next(0);
@@ -644,7 +664,7 @@ export function sync(self, log, add, cb, dialects)
 				cb();
 			});
 		});
-	}, dialects);
+	}, dialects, !!want.nr5g);
 };
 
 // runtime_lte(self, log, cells, cb): set a volatile LTE primary-cell lock on
