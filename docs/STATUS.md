@@ -23,6 +23,11 @@ state buried at the top invites reading a months-old entry as present tense.
   read it refuses, so `lock_5g` was "not applied (qmi)"; `probe` now prefers
   a dialect that can lock 5G when one is configured. His `lock_5g` carried
   the scs as the modem's index (1), not kHz.
+- **Telemetry units documented (#106, 2026-12-23).** `signal.*.snr` and the
+  neighbours' rsrp/rsrq are tenths of a dB (QMI's shape), `cells.serving`
+  plain dB, `registration.plmn.mnc` a number and `cells.serving.*.mnc` a
+  string or a number by source — written down in reference.md "Units and types" instead of changed,
+  since LuCI and every other reader depend on them.
 - **Plugins publish ubus objects of their own (2026-12-19).** A plugin's
   `ubus` map is published as `wwand.<name>` (or below it) beside `wwand`, so
   an rpcd ACL can grant a remote client that one object and nothing else —

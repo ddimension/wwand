@@ -2991,6 +2991,36 @@ telemetry: tech=LTE plmn=001/01 (TestNet) roaming=no
 The first sample runs right after registration (cell environment at connect
 time), then at the configured interval.
 
+**Units and types a reader has to know** (evidence: ddimension/wwand#106,
+2026-12-21). `signal` and `cells` look alike but are two reports, each kept in
+the shape of its source:
+
+- `signal.<rat>.snr` is in **tenths of a dB** (146 = 14.6 dB), on every
+  backend: it keeps the scale of QMI NAS Get Signal Info (libqmi 1.38, LTE SNR
+  in 0.1 dB), and MBIM and AT values are scaled into it (`mbim_backend.uc
+  snr_tenths`, `telemetry_ncm.uc` `sinr * 10`). `rssi`/`rsrq` are whole dB(m),
+  `rsrp` whole dBm.
+- `cells.serving.<rat>` is in **plain dB/dBm**, as the modem's cell report
+  gives it (`AT+QENG`, Fibocom `AT+GTCCINFO`; `telemetry_ncm.uc sc_to_serving`):
+  `sinr` whole dB, `rsrp`/`rsrq` sometimes with one decimal.
+- The neighbour lists `cells.lte_intra`, `cells.lte_inter` and
+  `cells.nr5g_neigh` carry `rsrp`/`rsrq`/`rssi`/`srxlev` in **tenths** again:
+  they keep the shape of QMI Get Cell Location Info, and AT neighbours are
+  scaled into it (`atcmd_parse.uc parse_qeng_neighbourcell`). The exception is
+  `nr5g_neigh[].sinr`, which stays whole dB as `AT+QENG` gives it.
+- `registration.plmn.mnc` is a **number** (QMI carries the MNC as a u16), with
+  `mnc_digits` where the backend knows the width. `cells.serving.<rat>.mnc` is
+  **a string or a number**, depending on the source: a string where it comes
+  as digits that keep the width (the BCD PLMN of QMI, `AT+QENG`: `"01"`,
+  `"030"`), a number from the Fibocom report (`telemetry_ncm.uc`). Decode it as
+  either. 310/030 and 310/30 are both the number 30; only a string or
+  `mnc_digits` tells them apart (`modem_common.uc mnc_width`).
+- The two reports are read at different moments and by different paths.
+  Prefer `cells.serving` for the serving cell and treat `signal` as a fallback;
+  do not merge them field by field, which can describe a cell the modem never
+  saw. Changing either scale or type would break every existing reader (LuCI
+  among them), so they stay as they are and are documented here.
+
 **registration_detail** — when registration is stuck or in limited service, the
 daemon collects *why* and exposes it on `status` / `modem_cells` (and logs a
 warning). QMI (`GET_SYSTEM_INFO`: limited-service flag + EMM reject cause) is
