@@ -8,6 +8,7 @@
 
 import { eq, ok, done } from './lib/check.uc';
 import * as uloop from 'uloop';
+import * as regdetail from 'wwand/regdetail.uc';
 import * as mc from 'wwand/modem_common.uc';
 import * as fakefx from './lib/fakefx.uc';
 
@@ -1965,6 +1966,26 @@ ok(index(line, 'rssi -33.3') >= 0 && index(line, 'rsrp -60.9') >= 0,
    'telemetry line: an overlaid dBm keeps its decimal instead of being cut by %d');
 ok(index(line, 'snr 9.8') >= 0,
    'telemetry line: snr is still the 0.1 dB field it always was');
+
+// an AT+CEER text is the modem's last error report, not a reject: a data
+// call's end read as one sent a reader after a registration problem that was
+// not there (ddimension/wwand#4)
+let ceer = mc.format_telemetry({ reg: null, reg_detail: { reject_text: 'PDP unknown reason', reject_from_ceer: true } });
+ok(index(ceer, 'last_error=PDP unknown reason') >= 0 && index(ceer, 'reject=') < 0,
+   'telemetry line: a CEER text is the last error, not reject=');
+ok(index(mc.format_telemetry({ reg: null, reg_detail: { reject_text: 'EMM cause 33', reject_cause: 33,
+	reject_from_ceer: true } }), 'reject=EMM cause 33') >= 0,
+   'telemetry line: ...but a CEER text with a cause stays a reject');
+
+// ... and regdetail is where that flag is set: an AT+CEER answer without a
+// numeric cause from QMI (no NAS here) comes back marked
+{
+	let rd = null;
+	regdetail.collect({ at: { send: (c, cb) => cb(null, { lines: [ '+CEER: PDP unknown reason' ] }) } },
+		() => null, (d) => { rd = d; });
+	eq([ rd?.reject_text, rd?.reject_from_ceer, rd?.reject_cause ], [ 'PDP unknown reason', true, null ],
+	   'regdetail: an AT+CEER text is flagged as the last error report');
+}
 
 // --- make_recovery: the hand-off the daemon relies on ------------------------
 // Every backend builds its ladder through here, so a field the daemon sets and

@@ -1095,9 +1095,12 @@ export function install(self, o)
 				self.collect_regdetail((d) => {
 					if (self.state == 'REGISTERING' && d &&
 					    (d.reject_text != null || d.reject_cause != null))
-						log('warn', sprintf('registration rejected: %s%s',
-							d.reject_text ?? sprintf('reject cause %d', d.reject_cause),
-							d.limited ? ' [limited service]' : ''));
+						log('warn', (d.reject_from_ceer && d.reject_cause == null)
+							? sprintf('not registered yet; the modem\'s last error report (AT+CEER): %s%s', d.reject_text,
+								d.limited ? ' [limited service]' : '')
+							: sprintf('registration rejected: %s%s',
+								d.reject_text ?? sprintf('reject cause %d', d.reject_cause),
+								d.limited ? ' [limited service]' : ''));
 				});
 			});
 

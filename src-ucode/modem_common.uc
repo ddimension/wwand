@@ -3301,7 +3301,10 @@ export function format_telemetry(o)
 	if (cfg.lock_5g)
 		push(parts, sprintf('lock_5g=%s', cfg.lock_5g));
 
-	if (rd?.reject_text != null || rd?.reject_cause != null)
+	// an AT+CEER text is the modem's last error, not a reject (regdetail.uc)
+	if (rd?.reject_from_ceer && rd?.reject_cause == null)
+		push(parts, sprintf('last_error=%s', rd.reject_text));
+	else if (rd?.reject_text != null || rd?.reject_cause != null)
 		push(parts, sprintf('reject=%s', rd.reject_text ?? sprintf('%d', rd.reject_cause)));
 
 	if (rd?.limited)

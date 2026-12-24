@@ -86,6 +86,14 @@ export function collect(self, log, cb)
 					if (m && length(trim(m[1]))) {
 						d = d ?? {};
 						d.reject_text = trim(m[1]);
+						// AT+CEER is the modem's LAST error report (3GPP TS
+						// 27.007 +CEER: the last failed call setup, call
+						// release, GPRS attach or PDP activation), so it may
+						// be a data call's end and no registration reject at
+						// all: "Client ended call" / "PDP unknown reason" on a
+						// ZTE MF286D (ddimension/wwand#4, 2026-12-24). Flagged
+						// so a log line does not call it a reject.
+						d.reject_from_ceer = true;
 						d.source = d.source ? (d.source + '+at') : 'at';
 					}
 				}

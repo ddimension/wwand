@@ -1124,6 +1124,52 @@ export function install(self, o)
 						delete args.ext_lte_band;
 				}
 
+				// AN EMPTY BAND MASK IS "NO BAND", NOT "ALL BANDS". QMI has no
+				// value for "every band": the firmware takes the zero mask as
+				// written and the RAT is gone — a ZTE MF286D left on UMTS/GSM
+				// with LTE enabled and lte_band_preference 0 after every LTE
+				// band was unticked (ddimension/wwand#4, 2026-12-24). So a set
+				// that would empty a mask the modem holds is refused; turning a
+				// RAT off is the mode preference's job, all bands is LuCI's
+				// *Reset to defaults* (band_caps). A zero mask the modem already
+				// has, or does not report at all (no NR on an LTE module, which
+				// LuCI still sends as an empty list), is dropped instead: the
+				// write would change nothing. Without a readback nothing tells
+				// the two apart, so a zero mask is refused then. Not the Fibocom
+				// path above: +GTACT has its own "all bands" (settings_set). A RAT
+				// that is off keeps its bands: an empty list for it is dropped,
+				// not zeroed, so turning it on again finds them.
+				let zero = (v) => (type(v) == 'object')
+					? !length(filter(values(v), (w) => w != 0)) : (v == 0);
+				// The RAT the set turns off (or leaves off) may lose its bands:
+				// the mode the modem will run is the requested one, else its
+				// current one (the guard above may have dropped an unchanged
+				// mode_preference from args, never from settings).
+				// QmiNasRatModePreference: LTE 1<<4, 5GNR 1<<6 (libqmi 1.38).
+				let mode = settings.mode_preference ?? (!gerr ? cur?.mode_preference : null);
+				let groups = [
+					[ 'lte_bands', [ 'ext_lte_band', 'lte_band_preference' ], 0x10 ],
+					[ 'nr5g_sa_bands', [ 'nr5g_sa_band', 'nr5g_band' ], 0x40 ],
+					[ 'nr5g_nsa_bands', [ 'nr5g_nsa_band', 'nr5g_band' ], 0x40 ],
+				];
+
+				for (let g in groups) {
+					let sent = filter(g[1], (k) => args[k] != null);
+
+					if (!length(sent) || length(filter(sent, (k) => !zero(args[k]))))
+						continue;
+
+					let held = !gerr && cur && length(filter(g[1], (k) => cur[k] != null && !zero(cur[k])));
+					let rat_off = (type(mode) == 'int' && !(mode & g[2]));
+
+					if (!rat_off && (gerr || !cur || held))
+						return cb({ error: 'invalid_setting', key: g[0],
+							detail: 'an empty band list would leave the modem without a band for this RAT; choose at least one band, use the band capabilities for all of them, or turn the RAT off in the modes' });
+
+					for (let k in sent)
+						delete args[k];
+				}
+
 				let changed = filter(keys(args), (k) => k != 'change_duration');
 
 				if (!length(changed)) {

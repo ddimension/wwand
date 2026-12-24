@@ -258,6 +258,11 @@ The 3GPP side, mapped to what you see in wwand's logs:
    profile early), roaming barred, or "no cause" right after a provider-side
    subscriber purge (GDSP SIM reset — re-attach succeeds once provisioning
    settles).
+   An AT+CEER text without a cause number is logged as `not registered yet;
+   the modem's last error report (AT+CEER): …` and as `last_error=` in the
+   telemetry line instead: +CEER reports the LAST failure (3GPP TS 27.007), a
+   data call's end included — "Client ended call" / "PDP unknown reason" on a
+   ZTE MF286D was no reject at all (ddimension/wwand#4, 2026-12-24).
 3. **PDN/PDU session setup** — the SMF/PGW validates the APN against the
    subscription, allocates the address(es) and DNS. Failures come back as
    **SM causes** (`callend.uc` decodes both the 3GPP SM table and the

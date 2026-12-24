@@ -66,6 +66,10 @@ function handlers()
 			network_selection: 0, acquisition_order: [ 8, 5 ],
 		},
 		SET_SYSTEM_SELECTION_PREFERENCE: {},
+		// the modem init asks WDS for the attach profile (qmi_backend
+		// attach_index): without an answer mockhub dies, or the modem never
+		// reaches READY and run() below is never reached at all
+		GET_PROFILE_LIST: { profiles: [] },
 		// visible operators: home (current serving), a plain available one, and a
 		// forbidden one — covers the three status buckets. The status bytes also
 		// pin HOME (0x04) and PREFERRED (0x40) apart: they are different bits in
@@ -455,8 +459,13 @@ wait_ready = () => {
 	if (daemon.modems.m0?.modem?.state == 'READY')
 		return run();
 
-	if (++ticks > 300)
-		return;   // guard fires
+	// said, not left to the guard: a modem that never got READY skipped every
+	// check in run() while the suite still reported green
+	if (++ticks > 300) {
+		ok(false, 'test_netsel: the mock modem never reached READY');
+		guard.cancel();
+		return uloop.end();
+	}
 
 	uloop.timer(5, wait_ready);
 };
@@ -709,6 +718,88 @@ let with_release = (m, on_event) => {
 	fake3.modem_attach('n', (e, r) => { got = r; });
 	ok(got != null && got.registered === false && now <= 60000 + 12000,
 		sprintf('wait_registered: gives up at the deadline (%d ms, %d queries)', now, queries));
+}
+
+// --- an empty band list is "no band" to QMI, not "all bands" (#4) ----------
+// The firmware takes a zero mask as written and the RAT is gone: a ZTE MF286D
+// sat on UMTS/GSM with LTE enabled after every LTE band was unticked. So a set
+// that would empty a mask the modem holds is refused, and one the modem does
+// not hold (NR on an LTE module, which LuCI still sends empty) is dropped.
+{
+	let cur = { mode_preference: 0x18, usage_preference: 1, lte_band_preference: 133 };
+	let gerr = null, sets = 0, last = null;
+	let nas = { request: (name, args, cb) => {
+		if (name == 'GET_SYSTEM_SELECTION_PREFERENCE')
+			return cb(gerr, gerr ? null : cur);
+
+		sets++;
+		last = args;
+		cb(null, {});
+	} };
+	let fake = {};
+
+	netsel_ops.install(fake, {
+		log: () => null,
+		check_modem: (ref, cb) => { return { modem: { info: {}, with_nas: (f) => f(nas) } }; },
+		reg_plmn: () => null,
+	});
+
+	let res = null;
+	let set = (s) => { res = null; fake.modem_set_settings('m', s, (e, r) => { res = [ e, r ]; }); };
+
+	set({ lte_bands: [] });
+	eq([ res?.[0]?.error, res?.[0]?.key ], [ 'invalid_setting', 'lte_bands' ],
+		'empty bands: an empty LTE list on a modem with LTE bands is refused, by name');
+
+	set({ nr5g_sa_bands: [], nr5g_nsa_bands: [] });
+	eq(res, [ null, { applied: [], unchanged: true } ],
+		'empty bands: empty NR lists on a modem without NR masks change nothing');
+
+	set({ usage_preference: 2, nr5g_sa_bands: [], nr5g_nsa_bands: [] });
+	eq(res?.[1]?.applied, [ 'usage_preference' ],
+		'empty bands: ...and do not stop the rest of the set');
+
+	cur.ext_lte_band = { mask_low: 133, mask_mid_low: 0, mask_mid_high: 0, mask_high: 0 };
+	cur.nr5g_sa_band = { m0: 5, m1: 0, m2: 0, m3: 0, m4: 0, m5: 0, m6: 0, m7: 0 };
+	cur.mode_preference = 0x58;   // LTE + NR
+	set({ nr5g_sa_bands: [] });
+	eq(res?.[0]?.key, 'nr5g_sa_bands', 'empty bands: an empty SA list on a modem with SA bands is refused');
+	cur.mode_preference = 0x18;
+
+	set({ lte_bands: [ 3 ] });
+	eq([ res?.[0], last?.ext_lte_band?.mask_low, last?.lte_band_preference ], [ null, 4, null ],
+		'empty bands: a list with a band still goes out, as the one extended mask');
+
+	// turning LTE off in the same set may empty its list: dropped, not zeroed,
+	// so the bands are there when LTE comes back
+	last = null;
+	set({ mode_preference: 0x08, lte_bands: [] });
+	eq([ res?.[0], last?.mode_preference, last?.ext_lte_band, last?.lte_band_preference ],
+		[ null, 0x08, null, null ], 'empty bands: with LTE turned off, the empty LTE list is dropped');
+
+	// ... and so may a RAT the modem already runs without (NR off at 0x18)
+	set({ nr5g_sa_bands: [] });
+	eq(res?.[0], null, 'empty bands: an SA list emptied while NR is off is no error');
+
+	// a firmware with one combined NR mask (TLV 0x28) is guarded the same way
+	cur.mode_preference = 0x58;
+	cur.nr5g_band = cur.nr5g_sa_band;
+	delete cur.nr5g_sa_band;
+	set({ nr5g_sa_bands: [], nr5g_nsa_bands: [] });
+	eq(res?.[0]?.key, 'nr5g_sa_bands', 'empty bands: the combined NR mask is not emptied either');
+	cur.mode_preference = 0x18;
+	delete cur.nr5g_band;
+
+	cur.lte_band_preference = 0;
+	cur.ext_lte_band = { mask_low: 0, mask_mid_low: 0, mask_mid_high: 0, mask_high: 0 };
+	let before = sets;
+	set({ lte_bands: [] });
+	eq([ res?.[0], res?.[1]?.unchanged, sets ], [ null, true, before ],
+		'empty bands: a modem already without LTE bands is not refused for the same value');
+
+	gerr = { error: 'qmi', code: 1 };
+	set({ lte_bands: [] });
+	eq(res?.[0]?.key, 'lte_bands', 'empty bands: without a readback an empty list is refused');
 }
 
 // --- a refused band set does not take the RAT reset with it (#55) ----------

@@ -680,10 +680,26 @@ NCM modem that has not identified itself yet — the FM350 refuses `AT+CGMM` for
 a while after a slot switch — gets no verdict and no write; the next bring-up
 with a model applies the lists.
 
+**On a QMI or MBIM modem an empty band list is refused, not read as "all
+bands".** QMI has no value for "every band": the firmware takes an empty mask as
+written and that RAT has no band left. A ZTE MF286D sat on UMTS and GSM with LTE
+enabled after every LTE band had been unticked (`lte_band_preference 0`,
+ddimension/wwand#4, 2026-12-24). So `modem_set_settings` answers
+`invalid_setting` with `key` `lte_bands` / `nr5g_sa_bands` / `nr5g_nsa_bands`
+when a list would empty a mask the modem holds, and when it cannot read the
+modem's masks to tell. An empty list is dropped instead — the mask stays as it
+is — for a mask the modem does not report or already holds empty (LuCI sends
+the NR lists of an LTE-only module empty), and for a RAT that is off in the
+mode preference the set carries, or else in the modem's own: turning a RAT off
+is the modes' job, and its bands are still there when it is turned on again.
+For every band the modem supports, *Reset to defaults* sends its `band_caps`. The
+Fibocom FM350 keeps its own rule below.
+
 **The settings editor keeps them for you.** A band edit in *Modem Tools* (or the
 `modem_set_settings` ubus call) on an FM350 is written to the modem's
 `wwand_modem` section, so it survives a power cycle the way a QMI band edit does.
-Unticking every band of a RAT means "all bands the module supports" and removes
+On this modem (and only here: QMI and MBIM refuse it, see above), unticking
+every band of a RAT means "all bands the module supports" and removes
 that option. Editing the options by hand and reloading applies them to the
 running modem **without restarting it** — a band list is not part of the restart
 signature.

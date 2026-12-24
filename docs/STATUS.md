@@ -27,9 +27,24 @@ state buried at the top invites reading a months-old entry as present tense.
   twice in the modem list, as QMI and as NCM: the same USB device carries an
   ECM/RNDIS netdev beside its qmi_wwan cdc-wdm. `discovery.rich_control_sibling`
   now folds that netdev into the cdc-wdm in `list_present`/`list_devices` and
-  in autosetup. Host-tested only (no MF286D here). The reporter's other points
-  (only GSM shown in the mode picker, a manual PLMN that does not hold) need
-  his log first.
+  in autosetup. Host-tested only (no MF286D here).
+  His log (2026-12-24) showed the modem with LTE enabled and an EMPTY LTE band
+  mask (`lte_band_preference 0`): he had unticked every band, which we had
+  told him meant "all bands" — true only for the FM350. QMI writes it as
+  "no band", so the modem stayed on UMTS/GSM. `modem_set_settings` now refuses
+  an empty list that would empty a mask the modem holds (`invalid_setting`),
+  and drops one for a mask it does not hold (NR on an LTE module). And an
+  AT+CEER text without a cause is logged as the modem's last error report,
+  not as "registration rejected" ("Client ended call" was a data call's end).
+  Open: his manual PLMN 222/88 not holding; first see whether TIM works once
+  LTE is back.
+- **test_netsel's live-modem chain runs again (2026-12-24).** Its mock had no
+  answer for WDS `GET_PROFILE_LIST` (the init's attach-profile lookup), so
+  the mock modem either never reached READY, and every check in `run()` (get
+  and set settings, scan, PLMN width) was skipped while the suite said green,
+  or mockhub died on it: one of the timing flakes that turned CI red. With
+  the handler the suite runs 205 checks instead of 131, and a modem that
+  never gets READY now fails it.
 - **Telemetry units documented (#106, 2026-12-23).** `signal.*.snr` and the
   neighbours' rsrp/rsrq are tenths of a dB (QMI's shape), `cells.serving`
   plain dB, `registration.plmn.mnc` a number and `cells.serving.*.mnc` a
