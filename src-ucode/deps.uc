@@ -246,6 +246,7 @@ export function create(o)
 		resolve_modem_device: discovery.resolve_modem_device,
 		// enumerate physically-present control devices for the LuCI picker
 		list_present: () => discovery.list_present(),
+		control_sibling: (netdev) => discovery.rich_control_sibling(netdev),
 		// learn-back: record a discovered IMEI onto its wwand_modem section so a
 		// loose config self-stabilises. Best-effort; never blocks bring-up.
 		learn_identity: (section, info) => {
@@ -431,6 +432,14 @@ export function create(o)
 			// (qmi over mbim) instead of taking what arrived.
 			devname = discovery.preferred_wwan_port(devname);
 
+			// The same for a USB modem whose ECM/RNDIS netdev arrived before
+			// its QMI/MBIM cdc-wdm: claim the cdc-wdm, never the weaker NCM
+			// path of the same device (discovery.rich_control_sibling).
+			// The name that ARRIVED stays in `arrived` for the owner check
+			// below: an interface naming that netdev owns the modem as well.
+			let arrived = devname;
+			devname = discovery.rich_control_sibling(devname) ?? devname;
+
 			// USB, kernel WWAN, and vendor MHI hotplug events use bare control
 			// names. Store their character-device paths under /dev.
 			let dev = (substr(devname ?? '', 0, 1) == '/') ? devname
@@ -451,7 +460,7 @@ export function create(o)
 					return;
 
 				for (let opt in [ 'device', 'ifname', 'ctldevice' ])
-					if (s[opt] == dev || s[opt] == devname) {
+					if (s[opt] == dev || s[opt] == devname || s[opt] == arrived) {
 						owner = { interface: s['.name'], proto: s.proto ?? '?' };
 						return false;
 					}

@@ -344,6 +344,43 @@ export function usb_device_of(name, fx)
 	return m ? m[1] : null;
 };
 
+// The QMI/MBIM cdc-wdm on the SAME USB device as an NCM-driver netdev
+// (basename, 'cdc-wdm0'), or null — also null when `netdev` is not an NCM
+// datapath at all. One modem can expose an ECM/RNDIS function beside its QMI
+// one: the ZTE MF286DMODULE (19d2:1485) has qmi_wwan on if5 (qmi_wwan.c:1329,
+// 6.18.41) and its reporter saw the same modem listed a second time as NCM
+// (ddimension/wwand#4, 2026-12-24). That netdev is not a second modem, and the
+// AT-driven NCM path is the weaker way to drive it — the same ranking
+// preferred_wwan_port applies to a wwan device's ports. A huawei_cdc_ncm wdm is
+// the NCM modem's own AT channel (protocol 'ncm'), so it never counts here.
+export function rich_control_sibling(netdev, fx)
+{
+	fx = fx ?? default_fx();
+
+	if (!netdev || !NCM_DRIVERS[netdev_driver(netdev, fx)])
+		return null;
+
+	let dev = fx.readlink(sprintf('/sys/class/net/%s/device', netdev));
+	let m = dev ? match(basename(dev), /^([0-9]+-[0-9.]+):/) : null;
+
+	if (!m)
+		return null;
+
+	for (let path in (fx.glob('/sys/class/usbmisc/cdc-wdm*') ?? [])) {
+		let name = basename(path);
+
+		if (usb_device_of(name, fx) != m[1])
+			continue;
+
+		let proto = protocol_of(sprintf('/dev/%s', name), fx);
+
+		if (proto == 'qmi' || proto == 'mbim')
+			return name;
+	}
+
+	return null;
+};
+
 // wireless-style stable device path (same convention as `wifi-device option
 // path`): the modem's physical device path relative to /sys/devices — anchored
 // at the controller, valid across enumeration order and across USB/PCIe/MHI.
@@ -850,10 +887,12 @@ export function list_present(fx)
 		});
 	}
 
+	// an NCM netdev beside a QMI/MBIM cdc-wdm of the same USB device is that
+	// modem again, listed above (rich_control_sibling)
 	for (let path in (fx.glob('/sys/class/net/*') ?? [])) {
 		let netdev = basename(path);
 
-		if (!NCM_DRIVERS[netdev_driver(netdev, fx)])
+		if (!NCM_DRIVERS[netdev_driver(netdev, fx)] || rich_control_sibling(netdev, fx))
 			continue;
 
 		let dev = fx.readlink(sprintf('/sys/class/net/%s/device', netdev));
@@ -1160,12 +1199,13 @@ export function list_devices(fx)
 			push(found, { device: sprintf('/dev/%s', name), protocol: proto });
 	}
 
-	// NCM modems: a cdc_ncm/cdc_ether/rndis_host netdev with no cdc-wdm. These
-	// drivers never back a cdc-wdm, so there is no overlap with the list above.
+	// NCM modems: a cdc_ncm/cdc_ether/rndis_host netdev. These drivers never
+	// back a cdc-wdm themselves, but the same USB device can carry a QMI/MBIM
+	// one beside them; that modem is already listed above (rich_control_sibling).
 	for (let path in (fx.glob('/sys/class/net/*') ?? [])) {
 		let netdev = basename(path);
 
-		if (!NCM_DRIVERS[netdev_driver(netdev, fx)])
+		if (!NCM_DRIVERS[netdev_driver(netdev, fx)] || rich_control_sibling(netdev, fx))
 			continue;
 
 		push(found, {

@@ -23,6 +23,13 @@ state buried at the top invites reading a months-old entry as present tense.
   read it refuses, so `lock_5g` was "not applied (qmi)"; `probe` now prefers
   a dialect that can lock 5G when one is configured. His `lock_5g` carried
   the scs as the modem's index (1), not kHz.
+- **One USB modem, one listing (#4, 2026-12-24).** The ZTE MF286D showed up
+  twice in the modem list, as QMI and as NCM: the same USB device carries an
+  ECM/RNDIS netdev beside its qmi_wwan cdc-wdm. `discovery.rich_control_sibling`
+  now folds that netdev into the cdc-wdm in `list_present`/`list_devices` and
+  in autosetup. Host-tested only (no MF286D here). The reporter's other points
+  (only GSM shown in the mode picker, a manual PLMN that does not hold) need
+  his log first.
 - **Telemetry units documented (#106, 2026-12-23).** `signal.*.snr` and the
   neighbours' rsrp/rsrq are tenths of a dB (QMI's shape), `cells.serving`
   plain dB, `registration.plmn.mnc` a number and `cells.serving.*.mnc` a

@@ -6280,9 +6280,16 @@ export function create(opts)
 					break;
 				}
 
+		// A modem driven over NCM on a USB device that also has a QMI/MBIM
+		// cdc-wdm is listed as that cdc-wdm (discovery.rich_control_sibling),
+		// so its netdev's sibling counts as the same device here.
+		let sibling = (m) => (m.netdev && deps.control_sibling)
+			? deps.control_sibling(m.netdev) : null;
+
 		for (let p in present)
 			for (let m in managed)
-				if ((p.device && p.device == m.device) || (p.netdev && p.netdev == m.netdev)) {
+				if ((p.device && p.device == m.device) || (p.netdev && p.netdev == m.netdev) ||
+				    (p.device && sibling(m) && p.device == '/dev/' + sibling(m))) {
 					p.imei = m.imei;
 					p.model = m.model;
 					p.managed_by = m.id;

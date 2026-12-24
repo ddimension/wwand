@@ -46,6 +46,17 @@ eq(reloads, 1, 'scan: successful create triggers a config reload');
 // on every kick — a virgin BPi-R4 sat there with a created-but-unknown iface).
 eq(netifd_reloads, 1, 'scan: successful create also reloads netifd');
 
+// modem_probe: a modem driven over NCM on a USB device that also has a QMI
+// cdc-wdm is listed by discovery as that cdc-wdm, and must still show as managed
+let probe = null;
+d = mk([ { kind: 'cdc-wdm', device: '/dev/cdc-wdm0', protocol: 'qmi' } ], [], {
+	deps: { control_sibling: (n) => (n == 'usb0') ? 'cdc-wdm0' : null },
+});
+d.modems = { wwm: { cfg: {}, device: null, netdev: 'usb0', modem: { info: { model: 'MF286D' } } } };
+d.modem_probe((e, r) => { probe = r; });
+eq(probe?.present?.[0]?.managed_by, 'wwm',
+	'probe: the cdc-wdm beside a managed NCM netdev is that managed modem');
+
 // (2) cdc-wdm control device -> replayed as the hotplug BASENAME ('cdc-wdm0'),
 // not the /dev path (autosetup_create re-prefixes /dev/ itself)
 created = [];

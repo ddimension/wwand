@@ -122,6 +122,56 @@ eq(present[0].protocol, 'qmi', 'list_present: protocol auto-detected');
 eq(present[0].serial, '99efe861', 'list_present: iSerial read pre-open');
 eq(present[0].usb_path, '3-1', 'list_present: usb device id');
 
+// One modem with a QMI cdc-wdm AND an ECM/RNDIS netdev on the same USB device
+// (ZTE MF286DMODULE, ddimension/wwand#4): listed once, as QMI; the NCM netdev
+// of a DIFFERENT device is still its own modem.
+let sib_fx = fakefx.create({
+	present: { '/sys/class/usbmisc/cdc-wdm0': true, '/sys/class/net/usb0': true,
+	           '/sys/class/net/usb1': true },
+	links: { '/sys/class/usbmisc/cdc-wdm0/device': '../../../1-1:1.5',
+	         '/sys/class/usbmisc/cdc-wdm0/device/driver': '/sys/bus/usb/drivers/qmi_wwan',
+	         '/sys/class/net/usb0/device': '../../../1-1:1.0',
+	         '/sys/class/net/usb0/device/driver': '/sys/bus/usb/drivers/rndis_host',
+	         '/sys/class/net/usb1/device': '../../../2-1:1.0',
+	         '/sys/class/net/usb1/device/driver': '/sys/bus/usb/drivers/cdc_ether' },
+});
+eq(discovery.rich_control_sibling('usb0', sib_fx), 'cdc-wdm0',
+	'sibling: an RNDIS netdev beside a QMI cdc-wdm names that cdc-wdm');
+eq(discovery.rich_control_sibling('usb1', sib_fx), null,
+	'sibling: an NCM netdev on another USB device has none');
+eq(discovery.rich_control_sibling('cdc-wdm0', sib_fx), null,
+	'sibling: a control node is not an NCM netdev');
+let sib_present = discovery.list_present(sib_fx);
+eq(length(sib_present), 2, 'list_present: the QMI modem once, the other NCM modem once');
+eq(sib_present[0]?.device, '/dev/cdc-wdm0', 'list_present: the shared device is listed as its cdc-wdm');
+eq(sib_present[1]?.netdev, 'usb1', 'list_present: the lone NCM netdev stays listed');
+let sib_devs = discovery.list_devices(sib_fx);
+eq(map(sib_devs, (d) => d.device ?? d.netdev), [ '/dev/cdc-wdm0', 'usb1' ],
+	'list_devices: the cdc-wdm and the lone NCM netdev, not the sibling netdev');
+// behind a hub (1-1.2), and the negative cases: a huawei_cdc_ncm wdm is the NCM
+// modem's own AT channel, and a netdev that is not a USB interface has no sibling
+let sib2_fx = fakefx.create({
+	present: { '/sys/class/usbmisc/cdc-wdm0': true, '/sys/class/usbmisc/cdc-wdm1': true,
+	           '/sys/class/net/usb0': true, '/sys/class/net/usb1': true,
+	           '/sys/class/net/eth9': true },
+	links: { '/sys/class/usbmisc/cdc-wdm0/device': '../../../1-1.2:1.4',
+	         '/sys/class/usbmisc/cdc-wdm0/device/driver': '/sys/bus/usb/drivers/cdc_mbim',
+	         '/sys/class/net/usb0/device': '../../../1-1.2:1.0',
+	         '/sys/class/net/usb0/device/driver': '/sys/bus/usb/drivers/cdc_ether',
+	         '/sys/class/usbmisc/cdc-wdm1/device': '../../../2-1:1.1',
+	         '/sys/class/usbmisc/cdc-wdm1/device/driver': '/sys/bus/usb/drivers/huawei_cdc_ncm',
+	         '/sys/class/net/usb1/device': '../../../2-1:1.1',
+	         '/sys/class/net/usb1/device/driver': '/sys/bus/usb/drivers/huawei_cdc_ncm',
+	         '/sys/class/net/eth9/device': '../../../0000:01:00.0',
+	         '/sys/class/net/eth9/device/driver': '/sys/bus/pci/drivers/cdc_ether' },
+});
+eq(discovery.rich_control_sibling('usb0', sib2_fx), 'cdc-wdm0',
+	'sibling: an MBIM cdc-wdm behind a hub (1-1.2) counts');
+eq(discovery.rich_control_sibling('usb1', sib2_fx), null,
+	'sibling: a huawei_cdc_ncm wdm is the NCM modem itself, not a richer control');
+eq(discovery.rich_control_sibling('eth9', sib2_fx), null,
+	'sibling: a netdev without a USB interface link has none');
+
 // Quectel's vendor PCIe driver exposes legacy mhi_uci_q character devices,
 // not kernel-wwan ports. QMI0 maps to the corresponding rmnet_mhi0 parent.
 let legacy_mhi_fx = fakefx.create({
