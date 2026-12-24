@@ -3466,6 +3466,13 @@ core knowing them by name (`plugins.uc`). A plugin is a plain script at
 }) }
 ```
 
+- **Loaded at start.** The daemon reads the plugin directory when it starts,
+  so a plugin package asks for a restart in its post-install script:
+  `/usr/libexec/wwand/upgrade-restart` (in `wwand`) restarts a running wwand
+  ONCE, after the package manager has finished — a restart in the middle of an
+  `apk upgrade` ran the new core with the old plugin and logged the old version
+  (apk writes its database last; ddimension/wwand-rsim#4, 2026-12-24). The base
+  and backend packages call it too; a stopped wwand stays stopped.
 - **Options:** The `wwand_modem` options it lists reach it raw as `ext`. They
   are not reported as unknown, and changing them does not restart the modem.
 - **deps:** `modem_of`, `connection_token` (changes with every new data

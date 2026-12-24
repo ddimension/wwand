@@ -1,0 +1,60 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2026 André Valentin <avalentin@marcant.net>
+#
+# Restart a running wwand ONCE, after the package transaction that calls this
+# has finished. Every wwand package (the base, the backends, the plugins) calls
+# it from its post-install / post-upgrade script.
+#
+# Why not restart right there: apk upgrades the packages one after another, and
+# the daemon imports most of its modules lazily. A restart after the first one
+# runs a new core against a backend or plugin that is only replaced later — the
+# plugin then stays the old one until someone restarts by hand, and the lazily
+# loaded half can come from the other tree (the mixed-tree failure the deploy
+# notes warn about). It also starts before apk has written its database, so
+# the version banner (version.uc reads the database) names the OLD build:
+# `wwand 1.9.0-r1` after an upgrade to 1.10.0_pre71 (ddimension/wwand-rsim#4,
+# 2026-12-24, apk upgrade on OpenWrt 25.12.7).
+#
+# So: each call writes a fresh token, and a detached waiter sleeps until no
+# package manager runs any more; only the waiter holding the newest token
+# restarts. A wwand that is not running (stopped on purpose, an image build)
+# is left alone.
+
+[ -n "${IPKG_INSTROOT}" ] && exit 0
+[ -x /etc/init.d/wwand ] || exit 0
+/etc/init.d/wwand running >/dev/null 2>&1 || exit 0
+
+mark=/var/run/wwand.upgrade-restart
+token="$$.$(cut -d' ' -f1 /proc/uptime)"
+
+echo "$token" > "$mark" || exit 0
+
+(
+	# a moment first, so calls in quick succession collapse into the last
+	# one even where no package manager runs (a call by hand, a script)
+	sleep 3
+
+	# the package manager that runs us, and any that follows in the same
+	# session. Bounded: after 10 minutes the restart comes anyway — a hung
+	# package manager would otherwise leave the old code loaded for good,
+	# and a restart is non-destructive (the WAN stays up).
+	n=0
+	while { pidof apk || pidof opkg; } >/dev/null 2>&1 && [ "$n" -lt 600 ]; do
+		sleep 1
+		n=$((n + 1))
+	done
+
+	# Only the newest call restarts. The mark is left in place (/var/run is
+	# a tmpfs): removing it here could take a NEWER call's token with it
+	# between this read and the removal, and that call would then do nothing.
+	[ "$(cat "$mark" 2>/dev/null)" = "$token" ] || exit 0
+
+	# stopped while we waited (by hand, or a package's own stop): stays so
+	/etc/init.d/wwand running >/dev/null 2>&1 || exit 0
+
+	logger -t wwand -p daemon.notice "packages changed: restarting wwand once the upgrade is done"
+	/etc/init.d/wwand restart
+) </dev/null >/dev/null 2>&1 &
+
+exit 0

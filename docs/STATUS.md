@@ -38,6 +38,16 @@ state buried at the top invites reading a months-old entry as present tense.
   not as "registration rejected" ("Client ended call" was a data call's end).
   Open: his manual PLMN 222/88 not holding; first see whether TIM works once
   LTE is back.
+- **One restart after an upgrade (2026-12-24, ddimension/wwand-rsim#4).** An
+  `apk upgrade` restarted wwand in the middle of the transaction: the new core
+  ran with the old wwand-rsim plugin until a manual restart, and logged
+  `wwand 1.9.0-r1` because apk writes its database last. Every wwand package
+  (base, backends, datapaths, apntest, and the plugins rsim/ipa/qlog/ims/
+  simauth in the feed) now calls `files/wwand-upgrade-restart` from its
+  post-install: newest call wins, it waits until no apk/opkg runs, and only a
+  running wwand is restarted. The feed half goes with the bump to this commit.
+  Where the early restart itself comes from was not found (`default_postinst`
+  only runs `start`); this makes it harmless, it does not remove it.
 - **test_netsel's live-modem chain runs again (2026-12-24).** Its mock had no
   answer for WDS `GET_PROFILE_LIST` (the init's attach-profile lookup), so
   the mock modem either never reached READY, and every check in `run()` (get
