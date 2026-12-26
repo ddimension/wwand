@@ -545,6 +545,80 @@ let with_release = (m, on_event) => {
 	});
 }
 
+// --- leaving manual selection re-registers once (ddimension/wwand#4) -------
+// AT+COPS=0 alone left an NCM modem on the PLMN picked by hand. Manual ->
+// automatic therefore runs as a reattach (COPS=2 -> COPS=0, sessions stopped
+// first, all under _reattaching); automatic -> automatic stays a no-op, a
+// manual write never re-registers, and a running reattach answers busy.
+{
+	let run = (cops_mode, mode, cb, opt) => {
+		let sent = [];
+		let events = [];
+		let at = { send: (cmd, scb) => { push(sent, cmd); push(events, cmd);
+			if (opt?.fail == cmd)
+				return scb({ error: 'cme', code: 30 });
+			let lines = (cmd == 'AT+COPS?') ? [ sprintf('+COPS: %d,2,"22288",7', cops_mode) ]
+			          : (cmd == 'AT+CEREG?') ? [ '+CEREG: 0,1' ] : [];
+			scb(null, { lines: lines }); } };
+		let c = { state: 'CONNECTED' };
+
+		c.down = (dcb) => { push(events, 'down'); c.state = 'IDLE'; dcb(); };
+		c.up = (ucb) => { push(events, 'up'); c.state = 'CONNECTED'; ucb(); };
+
+		let entry = { modem: with_release({ at: at, contexts: [ c ], reattach: null,
+		                                   with_nas: (f) => f(null),
+		                                   info: { model: opt?.model } }) };
+		let fake = {};
+
+		if (opt?.busy)
+			entry.modem._reattaching = true;
+
+		netsel_ops.install(fake, {
+			log: () => null,
+			check_modem: (ref, ecb) => (ref == 'm1') ? entry : (ecb({ error: 'no_such_modem' }), null),
+			reg_plmn: () => null,
+		});
+		fake.modem_set_network_selection('m1', mode, 222, 1,
+			(err, res) => cb(err, res, sent, events, entry.modem));
+	};
+
+	run(1, 'auto', (err, res, sent, events, m) => {
+		eq(err, null, 'leave-manual: no error');
+		eq(events, [ 'AT+COPS=3,2', 'AT+COPS?', 'down', 'AT+COPS=2', 'AT+COPS=0', 'AT+CEREG?', 'up' ],
+			'leave-manual: no COPS=0 before the sessions stop, then one deregister -> automatic');
+		eq(res.reattach, { ok: true, contexts_failed: 0 }, 'leave-manual: reattach reported');
+		eq(m._reattaching, false, 'leave-manual: reattaching flag cleared');
+	});
+	run(4, 'auto', (err, res, sent) => {
+		eq(err, null, 'leave-manual mode 4: no error');
+		eq(res.reattach?.ok, true, 'leave-manual: COPS mode 4 (manual/automatic) counts as manual');
+		ok(index(sent, 'AT+COPS=2') >= 0, 'leave-manual mode 4: deregister sent');
+	});
+	run(1, 'auto', (err, res) => {
+		eq(err?.error, 'at', 'leave-manual: a failed COPS=0 is the error of the call (selection not written)');
+		eq(res, null, 'leave-manual: no result on that error');
+	}, { fail: 'AT+COPS=0' });
+	run(1, 'auto', (err, res, sent) => {
+		eq(err, { error: 'busy' }, 'leave-manual: a running reattach answers busy');
+		eq(sent, [], 'leave-manual busy: nothing sent');
+	}, { busy: true });
+	run(1, 'auto', (err, res, sent) => {
+		eq(err, null, 'leave-manual deferred: no error');
+		eq(sent, [ 'AT+COPS=3,2', 'AT+COPS?', 'AT+COPS=0' ],
+			'leave-manual deferred (MeiG): COPS=0 written, no reattach — the modem reset applies it');
+		eq(res, { mode: 'auto', deferred: true, apply: 'modem_reset' }, 'leave-manual deferred: result');
+	}, { model: 'SLM770A' });
+	run(0, 'auto', (err, res, sent) => {
+		eq(res, { mode: 'auto', unchanged: true }, 'leave-manual: auto -> auto untouched');
+		eq(index(sent, 'AT+COPS=2'), -1, 'leave-manual: auto -> auto no reattach');
+	});
+	run(0, 'manual', (err, res, sent) => {
+		eq(err, null, 'leave-manual: manual write ok');
+		eq(res.reattach, null, 'leave-manual: a manual write never re-registers');
+		eq(index(sent, 'AT+COPS=2'), -1, 'leave-manual: manual write sends no deregister');
+	});
+}
+
 // --- backend reattach: PDNs stopped first, radio cycled, daemon reconnects --
 // The QMI/MBIM reattach takes the radio off. A live session under it is cut
 // by the detach instead of ended by its own stop, so the sessions go first;
@@ -589,6 +663,66 @@ let with_release = (m, on_event) => {
 	fake.modem_reattach('m1', (err, res) =>
 		eq(res?.busy, true, 'backend-reattach: busy while one runs'));
 	m._reattaching = false;
+}
+
+// --- QMI: leaving manual writes the preference inside the reattach ---------
+// The SET between the stopped sessions and the radio cycle, with the daemon
+// held off; a refused SET is the call's error and no radio cycle follows.
+{
+	let mk = (set_err) => {
+		let events = [];
+		let c = { state: 'CONNECTED', name: 'a' };
+
+		c.down = (cb) => { push(events, 'down'); c.state = 'IDLE'; cb(); };
+		c.up = (cb) => cb();
+
+		let m = with_release({ contexts: [ c ] }, (ev) => push(events, ev));
+		let nas = { request: (msg, args, cb) => {
+			push(events, sprintf('%s:flag=%J', msg, m._reattaching));
+			if (msg == 'GET_SYSTEM_SELECTION_PREFERENCE')
+				return cb(null, { network_selection: 1 });
+			cb(set_err);
+		} };
+
+		m.with_nas = (f) => f(nas);
+		m.reattach = (cb) => { push(events, 'radio_cycle'); cb(null, { ok: true, via: 'qmi' }); };
+
+		let fake = {};
+
+		netsel_ops.install(fake, {
+			log: () => null,
+			check_modem: (ref, cb) => (ref == 'm1') ? { modem: m } : (cb({ error: 'no_such_modem' }), null),
+			reg_plmn: () => null,
+		});
+		return { fake: fake, events: events, m: m };
+	};
+
+	let t = mk(null);
+
+	t.fake.modem_set_network_selection('m1', 'auto', 0, 0, (err, res) => {
+		eq(err, null, 'qmi leave-manual: no error');
+		eq(t.events, [ 'GET_SYSTEM_SELECTION_PREFERENCE:flag=null', 'down',
+		               'SET_SYSTEM_SELECTION_PREFERENCE:flag=true', 'radio_cycle', 'sessions_released' ],
+			'qmi leave-manual: sessions stopped, preference written under the reattach, then the radio cycle');
+		eq(res, { mode: 'auto', reattach: { ok: true, contexts_failed: 0 } }, 'qmi leave-manual: result');
+		eq(t.m._reattaching, false, 'qmi leave-manual: flag cleared');
+	});
+
+	let t2 = mk({ error: 'qmi_error', code: 'InvalidArgument' });
+
+	t2.fake.modem_set_network_selection('m1', 'auto', 0, 0, (err, res) => {
+		eq(err?.error, 'qmi', 'qmi leave-manual: a refused SET is the error of the call');
+		eq(index(t2.events, 'radio_cycle'), -1, 'qmi leave-manual: no radio cycle after a refused SET');
+		eq(t2.m._reattaching, false, 'qmi leave-manual: flag cleared on failure');
+	});
+
+	let t3 = mk(null);
+
+	t3.m.reattach = (cb) => cb({ error: 'qmi', detail: 'opmode' });
+	t3.fake.modem_set_network_selection('m1', 'auto', 0, 0, (err, res) => {
+		eq(err, null, 'qmi leave-manual: radio cycle failing after the write is no call error');
+		eq(res?.reattach, { ok: false, error: 'qmi' }, 'qmi leave-manual: ... it is reported in reattach');
+	});
 }
 
 // --- operator detach / attach ----------------------------------------------

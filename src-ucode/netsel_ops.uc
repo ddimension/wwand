@@ -497,12 +497,41 @@ export function install(self, o)
 		if (manual && !(+mcc > 0 && +mnc >= 0))
 			return cb({ error: 'missing_plmn' });
 
+		// leaving manual may end in a reattach (done_set), and a write under
+		// a running one would race its deregister/attach
+		if (!manual && entry.modem._reattaching)
+			return cb({ error: 'busy' });
+
 		let width = mnc_width(mnc, mnc_digits);
 
 		let result = manual ? { mode: mode, mcc: +mcc, mnc: +mnc } : { mode: mode };
 		let q = quirks.for_model(entry.modem.info?.model);
 
-		let done_set = (via) => {
+		// `was_manual`: true only when the modem was READ to be in manual
+		// selection before this write. Leaving manual for automatic then ends
+		// in one re-registration (modem_reattach), because writing automatic
+		// alone does not move the modem: automatic selection only re-scans on
+		// a reselection trigger, so a modem registered on the PLMN chosen by
+		// hand may stay there (field-reported on an NCM modem that kept a
+		// manual 222/88 after AT+COPS=0 until a reboot, evidence:
+		// ddimension/wwand#4, 2026-12-24). Not when the previous mode is
+		// unknown (native MBIM keeps no read-back here) and not with
+		// netsel_deferred: there the new mode is only applied at the modem
+		// reset the caller is told to run, which re-registers anyway.
+		// `by_reattach`: the AT path leaves manual through the reattach's own
+		// AT+COPS=2 -> AT+COPS=0 instead of a COPS=0 first, so the whole
+		// change runs under `_reattaching` (a COPS=0 outside it lets the
+		// daemon's reconnect start into the deregister). The selection is
+		// then only written if the reattach succeeded.
+		// `before` (QMI): the preference write, run by the reattach after the
+		// sessions are stopped and before the radio cycle — for the same
+		// reason, a write outside `_reattaching` may deregister and start the
+		// daemon's reconnect into the cycle.
+		// `written`: the QMI write inside the reattach succeeded — a later
+		// failure of the radio cycle then leaves the modem on automatic and
+		// is reported in `reattach`, not as the error of the call.
+		let written = false;
+		let done_set = (via, was_manual, by_reattach, before) => {
 			log('notice', sprintf('modem %s: network selection %s%s%s%s', ref, mode,
 				manual ? sprintf(' %d/%s', +mcc, mnc_text(mnc, width)) : '', via,
 				q.netsel_deferred ? ' (deferred until modem reset)' : ''));
@@ -512,7 +541,29 @@ export function install(self, o)
 				result.apply = 'modem_reset';
 			}
 
-			cb(null, result);
+			if (manual || was_manual !== true || q.netsel_deferred)
+				return cb(null, result);
+
+			// without `by_reattach` the selection is already written, so a failed
+			// re-registration is reported in `reattach`, not as an error of
+			// this call; with it the write was part of the reattach
+			log('notice', sprintf('modem %s: left manual selection — re-registering so automatic selection searches again', ref));
+			self.modem_reattach(ref, (rerr, rres) => {
+				if (!rerr && rres?.busy)
+					rerr = { error: 'busy' };
+
+				if (rerr)
+					log('warn', sprintf('modem %s: re-registration after leaving manual selection failed: %s',
+						ref, rerr?.error ?? rerr));
+
+				if (rerr && by_reattach && !written)
+					return cb(rerr);
+
+				result.reattach = rerr
+					? { ok: false, error: rerr?.error ?? 'reattach_failed' }
+					: { ok: true, contexts_failed: length(rres?.contexts_failed ?? []) };
+				cb(null, result);
+			}, before);
 		};
 
 		let skip_set = (via) => {
@@ -561,11 +612,19 @@ export function install(self, o)
 					if (manual)
 						ssp.mnc_pcs_digit = (width == 3) ? 1 : 0;
 
+					if (!manual && cur_manual === true && !q.netsel_deferred &&
+					    type(entry.modem.reattach) == 'function')
+						return done_set('', true, true, (wdone) =>
+							nas.request('SET_SYSTEM_SELECTION_PREFERENCE', ssp, (err) => {
+								written = !err;
+								wdone(err ? { error: 'qmi', detail: err } : null);
+							}));
+
 					nas.request('SET_SYSTEM_SELECTION_PREFERENCE', ssp, (err) => {
 						if (err)
 							return cb({ error: 'qmi', detail: err });
 
-						done_set('');
+						done_set('', cur_manual);
 					});
 				});
 			}
@@ -608,6 +667,9 @@ export function install(self, o)
 
 					if (same)
 						return skip_set(' (AT)');
+
+					if (!manual && cur && (cur.mode == 1 || cur.mode == 4) && !q.netsel_deferred)
+						return done_set(' (AT)', true, true);
 
 					// the real width, not a fixed %02d: a 3-digit MNC written two
 			// digits wide names a different operator, and AT+COPS carries no
@@ -678,8 +740,12 @@ export function install(self, o)
 	// daemon afterwards (modem_common with_sessions_released says why). Shared
 	// with the daemon's radio cycle after an unanswered dial (daemon.uc, case
 	// 'error').
-	self.reattach_released = function(m, cb) {
-		m.with_sessions_released('reattach', (done) => m.reattach(done),
+	// `before(done)` (optional): runs once the sessions are stopped, before the
+	// cycle; its error ends the reattach without the radio cycle.
+	self.reattach_released = function(m, cb, before) {
+		m.with_sessions_released('reattach', (done) => before
+			? before((berr) => berr ? done(berr) : m.reattach(done))
+			: m.reattach(done),
 			(err, res, released, failed) => cb(err, err ? null : {
 				...(res ?? {}),
 				contexts_released: length(released),
@@ -696,7 +762,7 @@ export function install(self, o)
 	//     online / MBIM radio off -> on — QMI has no pure COPS-2 detach).
 	//   - else (NCM / AT modems): AT+COPS=2 (deregister) -> AT+COPS=0 (automatic),
 	//     which keeps the RF on (pure registration level).
-	self.modem_reattach = function(ref, cb) {
+	self.modem_reattach = function(ref, cb, before) {
 		let entry = check_modem(ref, cb);
 
 		if (!entry)
@@ -713,7 +779,7 @@ export function install(self, o)
 
 		if (m.reattach) {
 			log('notice', sprintf('modem %s: network reattach (backend)', ref));
-			return self.reattach_released(m, cb);
+			return self.reattach_released(m, cb, before);
 		}
 
 		let at = m.at;
