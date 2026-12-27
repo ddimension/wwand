@@ -370,8 +370,8 @@ export function validate(self, log, cb)
 				push(self.config_warnings, w);
 
 			// network selection: config pins a PLMN -> expect manual; the GET
-			// reply carries only the mode (u8), so a wrong manual PLMN is caught
-			// later by registration, not here.
+			// reply carries only the mode (u8), so a modem on another PLMN is
+			// reported from its registration (daemon.uc plmn_mismatch), not here.
 			if (self.config.mcc && self.config.mnc) {
 				if (d.network_selection == nasmod.NETWORK_SELECTION_AUTOMATIC)
 					add('network_selection', 'warn',

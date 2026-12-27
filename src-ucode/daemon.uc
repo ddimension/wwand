@@ -146,6 +146,47 @@ function band_sig(cfg)
 	return sprintf('%J', map(BAND_OPTS, (k) => cfg?.[k] ?? []));
 }
 
+// A PINNED PLMN THE MODEM IS NOT ON. `option mcc`/`mnc` is written as a
+// manual selection (QMI init, or the selection at the first registration on
+// MBIM/NCM), and the modem reads back "manual" — yet a firmware may still
+// register elsewhere when the chosen network refuses the card: the ZTE
+// MF286D in manual 222/88 registered on 222/01 (evidence:
+// ddimension/wwand#4, 2026-12-26). The selection's read-back cannot see that
+// (the QMI GET carries only the mode), so the registered PLMN is compared
+// here. Null: no pin, not registered, the PLMN not known, the selection
+// still running, or the modem on the pinned network.
+function plmn_mismatch(m)
+{
+	let cfg = m?.config;
+	let p = m?.reg?.plmn;
+
+	if (!cfg?.mcc || !cfg?.mnc || type(p) != 'object' || p.mcc == null || p.mnc == null ||
+	    !(length(m.reg?.radio_ifs ?? []) || m.reg?.registration == 1 || m.reg?.registration == 'registered') || m._cfg_plmn_busy || m._cfg_plmn_wait)
+		return null;
+
+	if (+p.mcc == +cfg.mcc && +p.mnc == +cfg.mnc)
+		return null;
+
+	return sprintf('configured PLMN %d/%02d (option mcc/mnc), but the modem registered on %d/%02d%s — the network probably refuses this card (no roaming agreement, or forbidden on the SIM) and the firmware fell back',
+		+cfg.mcc, +cfg.mnc, +p.mcc, +p.mnc,
+		length(trim(p.description ?? '')) ? sprintf(' (%s)', trim(p.description)) : '');
+}
+
+// said once per network, not at every re-registration on it. Called at a
+// registration and from the status tick: NCM reads the operator AFTER it
+// announces the registration (modem_ncm.uc read_operator), so only the tick
+// sees its PLMN.
+function note_plmn_mismatch_with(log, modem)
+{
+	let pm = plmn_mismatch(modem);
+	let pkey = pm ? sprintf('%s/%s', modem.reg.plmn.mcc, modem.reg.plmn.mnc) : null;
+
+	if (pm && modem._plmn_mismatch_logged != pkey)
+		log('warn', sprintf('modem %s: %s', modem.id, pm));
+
+	modem._plmn_mismatch_logged = pkey;
+}
+
 // status' config_warnings, plus the two ways a configured band list can be
 // dead: the modem has no band command wwand drives (a QMI/MBIM modem keeps
 // its bands in its own NV, set through the settings editor), or the last
@@ -156,6 +197,12 @@ function band_warnings(entry)
 	let w = entry?.modem?.config_warnings;
 	let m = entry?.modem;
 	let configured = length(filter(BAND_OPTS, (k) => length(entry?.cfg?.[k] ?? [])));
+
+	let pm = plmn_mismatch(m);
+
+	if (pm)
+		w = [ ...(w ?? []), { check: 'network_selection', severity: 'warn', message: pm,
+		                      expected: null, actual: null } ];
 
 	if (!configured || m?.info?.model == null)
 		return w;
@@ -323,6 +370,7 @@ export function create(opts)
 {
 	let deps = opts?.deps ?? {};
 	let log = deps.log ?? ((level, msg) => warn(sprintf('%s: %s\n', level, msg)));
+	let note_plmn_mismatch = (m) => note_plmn_mismatch_with(log, m);
 
 	// backend module loaders (overridable for tests)
 	let load_qmi_fn = deps.load_qmi ?? load_qmi;
@@ -1238,6 +1286,8 @@ export function create(opts)
 	};
 
 	modem_registered_rest = (modem, data) => {
+		note_plmn_mismatch(modem);
+
 		// the slot list once per modem object, so the inventory knows the
 		// cards in the slots that are not active before anyone opens the
 		// status page (which reads it on its own after that)
@@ -4794,6 +4844,9 @@ export function create(opts)
 
 					if (m && index([ 'CONFIGURE_NET', 'REGISTERING', 'READY', 'SIM_BLOCKED' ], m.state) >= 0)
 						probe_euicc(entry, m);
+
+					if (m && m.state == 'READY')
+						note_plmn_mismatch(m);
 				}
 
 				for (let name, entry in self.modems) {

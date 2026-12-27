@@ -495,7 +495,11 @@ config wwand_modem 'm0'
 	                                 #   modem already runs it); its interfaces are
 	                                 #   dialled after that, and a refused selection
 	                                 #   is retried at most 3 times. Keep the MNC's
-	                                 #   own width: '01' is not '001'
+	                                 #   own width: '01' is not '001'. A modem
+	                                 #   registered on ANOTHER network anyway (a
+	                                 #   firmware falls back when the pinned one
+	                                 #   refuses the card) is a `network_selection`
+	                                 #   warning in status and the log
 	option plmn_list ''              # name of a `wwand_plmnlist` section restored to
 	                                 #   the SIM's user PLMN list before radio-on
 	option nr5g_mode ''              # nsa|sa|both: which 5G NR flavours the modem may
