@@ -59,6 +59,10 @@ fake.config = entry.cfg;
 fake.reg = { registration: 2, plmn: { mcc: 222, mnc: 1 } };
 eq(length(warns()), 0, 'not registered: no verdict');
 
+// limited service: camped on a cell, so a PLMN and a radio, but searching
+fake.reg = { registration: 2, radio_ifs: [ 8 ], plmn: { mcc: 222, mnc: 50 } };
+eq(length(warns()), 0, 'camped while searching (limited service): no verdict');
+
 fake.reg = { registration: 1, radio_ifs: [ 8 ], plmn: { mcc: 222, mnc: 1 } };
 fake._cfg_plmn_busy = true;
 eq(length(warns()), 0, 'while the selection runs: no verdict');

@@ -155,13 +155,19 @@ function band_sig(cfg)
 // (the QMI GET carries only the mode), so the registered PLMN is compared
 // here. Null: no pin, not registered, the PLMN not known, the selection
 // still running, or the modem on the pinned network.
+// REGISTERED MEANS registration == 1, NOT A RADIO INTERFACE: a QMI modem
+// searching in limited service reports the cell it camps on, with its PLMN
+// and radio_ifs [8], while registration is 2 — the MF286D with no band
+// selectable showed 222/50 and 222/99 that way (evidence: ddimension/wwand#4,
+// 2026-12-28). All three backends set registration (modem.uc, modem_mbim.uc,
+// modem_ncm.uc).
 function plmn_mismatch(m)
 {
 	let cfg = m?.config;
 	let p = m?.reg?.plmn;
 
 	if (!cfg?.mcc || !cfg?.mnc || type(p) != 'object' || p.mcc == null || p.mnc == null ||
-	    !(length(m.reg?.radio_ifs ?? []) || m.reg?.registration == 1 || m.reg?.registration == 'registered') || m._cfg_plmn_busy || m._cfg_plmn_wait)
+	    m.reg?.registration != 1 || m._cfg_plmn_busy || m._cfg_plmn_wait)
 		return null;
 
 	if (+p.mcc == +cfg.mcc && +p.mnc == +cfg.mnc)
