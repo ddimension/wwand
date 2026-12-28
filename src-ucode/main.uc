@@ -195,6 +195,17 @@ function load_config()
 
 function run_daemon()
 {
+	// The cycle collector is OFF unless asked for: the ucode CLI starts it
+	// only with `-g <interval>` (main.c `vm->gc_interval`, default 0; ucode
+	// 2026.07.09), and the shebang cannot pass that portably. Without it,
+	// garbage that refers to itself — any `let f; f = () => … f() …`
+	// closure, a callback kept in the object it reports on — is never freed,
+	// and a daemon running for weeks grows by it: ~30 MB a day on boxes
+	// whose ims plugin re-opens its clients every tick (HW-measured on the
+	// NR7101 and the Chateau, 2026-12-28; evidence: ddimension/wwand#111).
+	// 0 = ucode's default interval (GC_DEFAULT_INTERVAL, 1000 allocations).
+	gc('start', 0);
+
 	uloop.init();
 
 	// recovery counters live here (tmpfs, cleared by the reboot rung)

@@ -693,6 +693,10 @@ function cmd_collectd(argv)
 		return m ? (+m[1] == 1) : true;
 	};
 
+	// runs as long as collectd does: the cycle collector is off unless
+	// started (main.uc run_daemon, docs/gotchas.md)
+	gc('start', 0);
+
 	while (!orphaned()) {
 		// modem_telemetry, NOT status: it carries the same four per-modem
 		// numbers this loop needs (state/temperature/attempts/proto_errors) and

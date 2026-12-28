@@ -475,6 +475,17 @@ pattern.
 reschedule) throws "Can't access lexical declaration before initialization" at
 RUNTIME. Forward-declare: `let f; f = () => {…}`.
 
+### ucode frees what refers to itself
+**Not by default.** Reference counting frees the rest; a cycle needs the
+collector, and the ucode CLI starts it only with `-g <interval>` (main.c
+`vm->gc_interval`, default 0, ucode 2026.07.09). A forward-declared
+`let f; f = () => … f() …` closure is such a cycle: in a loop of 20000,
+`gc('count')` ends at 20006 without the collector and at 13 with it (host and
+NR7101, 2026-12-28). In a daemon that is a leak for the lifetime of the
+process: ~30 MB a day, until the NR7101 had 2 MB left (ddimension/wwand#111).
+`main.uc run_daemon` and `wwandctl collectd` call `gc('start', 0)`; any
+other long-running ucode program needs the same.
+
 ### A string decoder that passes every test you have is a correct decoder
 **Only for the inputs you tried, and ASCII is the trap.** `codec/mbim.uc`'s
 `utf16le_decode` did `chr(c & 0xff)`, discarding the high byte of every UTF-16
