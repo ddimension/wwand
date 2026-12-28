@@ -539,7 +539,7 @@ Connection
   detach [modem]         stop the sessions and detach from the network;
                          stays detached until attach (or a modem reset)
   attach [modem]         attach to the network again; interfaces reconnect
-  scan [modem]           visible-operator scan (takes up to ~90 s)
+  scan [modem]           visible-operator scan (often minutes)
   select [modem] auto    automatic network selection
   select [modem] <mcc> <mnc>   manual PLMN selection
 
@@ -1038,12 +1038,44 @@ case 'attach': {
 
 case 'scan': {
 	let r = resolve_modem(status(), args[0]);
-	printf('scanning (up to ~90 s)...\n');
-	let res = call_ok('modem_scan', { modem: r.modem });
 
-	for (let n in (res.networks ?? []))
-		printf('  %s/%s  %-20s %-10s %s\n', n.mcc ?? '?', n.mnc ?? '?',
-			n.description ?? n.name ?? '?', n.status ?? '', n.rat ?? n.act ?? '');
+	// THE ASYNC PAIR, not the blocking `modem_scan`: a scan may take as long
+	// as the daemon's own scan timeout (netsel_ops.uc SCAN_TIMEOUT_MS, 300 s,
+	// NAS and then AT+COPS=?), longer than this client's ubus timeout, so a
+	// blocking call died with "Request timed out" while the modem was still
+	// scanning (evidence: ddimension/wwand#4)
+	printf('scanning (often minutes)...\n');
+	call_ok('modem_scan_start', { modem: r.modem });
+
+	// bounded by the ladder's worst case: NAS, AT and MBIM 300 s each
+	let res;
+
+	for (let i = 0; i < 960; i++) {
+		res = call('modem_scan_status', { modem: r.modem });
+
+		if (res.ok === false || !res.running)
+			break;
+
+		sleep(1000);
+	}
+
+	if (res.running)
+		die('scan still running after 960 s; ask again with: ubus call wwand modem_scan_status');
+
+	if (res.ok === false || res.error)
+		die(sprintf('scan failed: %s%s', res.error ?? 'unknown error',
+			res.detail ? sprintf(' (%J)', res.detail) : ''));
+
+	// the operator entries as netsel_ops.uc builds them: `plmn`/`name`/`rats`
+	// from the NAS scan, `rat` from AT+COPS=?
+	for (let n in (res.operators ?? []))
+		printf('  %-8s %-20s %-10s %s\n',
+			n.plmn ?? sprintf('%s/%s', n.mcc ?? '?', n.mnc ?? '?'),
+			n.name ?? n.description ?? '?', n.status ?? '',
+			join(',', n.rats ?? []) || n.rat || '');
+
+	if (!length(res.operators ?? []))
+		printf('  no operators reported%s\n', res.scan_result ? sprintf(' (scan result: %s)', res.scan_result) : '');
 	break;
 }
 

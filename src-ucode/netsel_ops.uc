@@ -428,6 +428,9 @@ export function install(self, o)
 			job.finished_at = time();
 			job.error = err ?? null;
 			job.operators = res?.operators;
+			// an empty list with the modem's own verdict ("abort") is a
+			// different answer from an empty list it scanned for
+			job.scan_result = res?.scan_result;
 		});
 
 		// modem_scan can fail synchronously (no modem / no AT) — report that
@@ -457,7 +460,8 @@ export function install(self, o)
 			started: job.started_at,
 			finished: job.finished_at,
 			...(job.error ? { error: job.error.error ?? 'scan_failed', detail: job.error } :
-			                { operators: job.operators ?? [] }),
+			                { operators: job.operators ?? [],
+			                  ...(job.scan_result ? { scan_result: job.scan_result } : {}) }),
 		});
 	};
 
