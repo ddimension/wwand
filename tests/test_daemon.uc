@@ -1703,8 +1703,9 @@ uloop.run();
 // first registration takes it through the network selection (here its AT
 // path, whose read-back guard decides), once per modem object.
 (() => {
-	let sent = [], hook = null, refuse = false;
-	let mk = (proto) => {
+	let sent = [], hook = null, refuse = false, held = null;
+	let plmn_warns = (d) => length(filter(d.status().modems.m0.config_warnings ?? [], (x) => x.check == 'network_selection'));
+	let mk = (proto, mnc) => {
 		let fake = {
 			modem: { create: (o) => {
 				hook = o.deps.on_event;
@@ -1715,6 +1716,10 @@ uloop.run();
 					push(sent, cmd);
 					if (refuse && index(cmd, 'AT+COPS=1') == 0)
 						return cb({ error: 'ERROR' }, null);
+					// held: the answer comes when the test says so, as a
+					// real manual COPS answers only once the modem moved
+					if (held && index(cmd, 'AT+COPS=1') == 0)
+						return push(held, cb);
 					cb(null, { lines: (cmd == 'AT+COPS?') ? [ '+COPS: 0,2,"26202",7' ] : [] });
 				} } };
 			} },
@@ -1725,7 +1730,7 @@ uloop.run();
 			load_qmi: () => fake, load_mbim: () => fake } });
 
 		d.apply_config(config.parse({ network: {
-			m0: { '.type': 'wwand_modem', device: '/dev/mock0', protocol: proto, mcc: '262', mnc: '01' },
+			m0: { '.type': 'wwand_modem', device: '/dev/mock0', protocol: proto, mcc: '262', mnc: mnc ?? '01' },
 		} }));
 		return d;
 	};
@@ -1754,6 +1759,64 @@ uloop.run();
 	hook(d.modems.m0.modem, 'registered', {});
 	eq(filter(sent, (c) => index(c, 'COPS') >= 0), [], 'cfg plmn: a QMI modem is left to its own init');
 	d.shutdown();
+
+	// ...unless its init's selection did not move it: the ZTE MF286D stayed on
+	// 222/01 after the QMI write, AT+COPS=1 moved it (wwand#4, 2026-12-29)
+	d = mk('qmi');
+	sent = [];
+	d.modems.m0.modem.reg = { registration: 1, radio_ifs: [ 8 ], plmn: { mcc: 262, mnc: 2 } };
+	hook(d.modems.m0.modem, 'registered', {});
+	eq(filter(sent, (c) => index(c, 'COPS') >= 0), [ 'AT+COPS=1,2,"26201"' ],
+		'cfg plmn: a QMI modem registered off the configured PLMN gets the AT selection');
+	hook(d.modems.m0.modem, 'registered', {});
+	eq(length(filter(sent, (c) => index(c, 'AT+COPS=1') == 0)), 1,
+		'cfg plmn: ...once per modem object');
+	d.shutdown();
+
+	d = mk('qmi');
+	sent = [];
+	d.modems.m0.modem.reg = { registration: 1, radio_ifs: [ 8 ], plmn: { mcc: 262, mnc: 1 } };
+	hook(d.modems.m0.modem, 'registered', {});
+	eq(filter(sent, (c) => index(c, 'COPS') >= 0), [], 'cfg plmn: ...and none on the configured PLMN');
+	d.shutdown();
+
+	// while the AT selection runs, a registration is the modem moving under
+	// it: noted, not handled; the answer settles it. A card change meanwhile
+	// gives the new card its own try; a 3-digit MNC keeps its width
+	held = [];
+	d = mk('qmi', '001');
+	sent = [];
+	let m = d.modems.m0.modem;
+	m.reg = { registration: 1, radio_ifs: [ 8 ], plmn: { mcc: 262, mnc: 2 } };
+	hook(m, 'registered', {});
+	eq(filter(sent, (c) => index(c, 'COPS') >= 0), [ 'AT+COPS=1,2,"262001"' ],
+		'cfg plmn (QMI, held): the AT selection with the MNC width kept');
+	ok(m._cfg_plmn_busy === true, 'cfg plmn (QMI, held): busy while it runs');
+	eq(plmn_warns(d), 0, 'cfg plmn (QMI, held): no "refuses" warning while it runs');
+	hook(m, 'registered', {});
+	eq(length(held), 1, 'cfg plmn (QMI, held): a registration meanwhile sends nothing more');
+	m.reg = { registration: 1, radio_ifs: [ 8 ], plmn: { mcc: 262, mnc: 1 } };
+	hook(m, 'sim_refresh', { iccid: '8988228000019215531', imsi: '901405004427899' });
+	hook(m, 'sim_refresh', { iccid: '8948010020000000001', imsi: '262010000000001' });
+	held[0](null, { lines: [] });
+	ok(m._cfg_plmn_busy === false, 'cfg plmn (QMI, held): the answer for the old card ends that wait');
+	m.reg = { registration: 1, radio_ifs: [ 8 ], plmn: { mcc: 262, mnc: 2 } };
+	hook(m, 'registered', {});
+	eq(length(filter(sent, (c) => index(c, 'AT+COPS=1') == 0)), 2,
+		'cfg plmn (QMI, held): ...and the new card gets its own try');
+	d.shutdown();
+	held = null;
+
+	// the AT selection refused: the warning says so, once
+	refuse = true;
+	d = mk('qmi');
+	m = d.modems.m0.modem;
+	m.reg = { registration: 1, radio_ifs: [ 8 ], plmn: { mcc: 262, mnc: 2 } };
+	hook(m, 'registered', {});
+	ok(m._cfg_plmn_busy === false, 'cfg plmn (QMI, refused): not busy after the answer');
+	eq(plmn_warns(d), 1, 'cfg plmn (QMI, refused): the network_selection warning stands');
+	d.shutdown();
+	refuse = false;
 
 	// a selection the modem refuses is tried at the next registration, but
 	// not forever: each try is a re-registration

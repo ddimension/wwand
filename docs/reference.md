@@ -499,7 +499,12 @@ config wwand_modem 'm0'
 	                                 #   registered on ANOTHER network anyway (a
 	                                 #   firmware falls back when the pinned one
 	                                 #   refuses the card) is a `network_selection`
-	                                 #   warning in status and the log
+	                                 #   warning in status and the log. A QMI
+	                                 #   modem registered elsewhere after its
+	                                 #   init's write gets `AT+COPS=1,2,"<mccmnc>"`
+	                                 #   once first (the ZTE MF286D took the QMI
+	                                 #   write and stayed on 222/01); the warning
+	                                 #   comes only if that does not move it
 	option plmn_list ''              # name of a `wwand_plmnlist` section restored to
 	                                 #   the SIM's user PLMN list before radio-on
 	option nr5g_mode ''              # nsa|sa|both: which 5G NR flavours the modem may

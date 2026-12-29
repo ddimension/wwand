@@ -134,6 +134,11 @@ function sim_effect(s)
 // out of the restart signature — see apply_config.
 const BAND_OPTS = [ 'band_lte', 'band_nr', 'band_umts' ];
 
+// a manual AT+COPS answers only once the modem has registered or given up,
+// and a search across every RAT runs to minutes (netsel_ops.uc, the scan's
+// stage timeout is 300 s): 180 s, the same bound the wwand#4 test used
+const CFG_PLMN_AT_TIMEOUT_MS = 180000;
+
 // Options the running modem reads on every use, so a reload hands them over
 // without a restart: anchor steering re-reads its switch every daemon tick
 // (steer_tick). A restart for them would drop every connection to change a
@@ -1292,6 +1297,56 @@ export function create(opts)
 	};
 
 	modem_registered_rest = (modem, data) => {
+		// A QMI MODEM CAN TAKE THE SELECTION AND STAY WHERE IT IS. The QMI init
+		// writes the configured PLMN (modem_init_qmi.uc, "setting manual
+		// PLMN"), and on the Quectel RG502Q and the BroadMobi BM806U that write
+		// moves the modem within seconds (`+COPS: 1`, the new operator;
+		// HW-tested 2026-12-29). The ZTE MF286D took the same write at boot,
+		// registered 6 s later on 222/01 and reported `+COPS: 1,0,"I TIM",7`,
+		// strict manual on the wrong network, while `AT+COPS=1,2,"22288"`
+		// moved it to 222/88 in about 5 s (evidence: ddimension/wwand#4,
+		// 2026-12-29). So a QMI modem registered off the configured PLMN gets
+		// the AT selection once per card, and the contexts wait for
+		// it like they wait for the MBIM/NCM one above (busy: a registration
+		// meanwhile is noted, not handled). Only if that is refused too does
+		// the warning below say the network refuses the card.
+		// Once per CARD, not per modem object: the try is keyed by the card
+		// generation (modem_sim_refresh counts it), so another card gets its
+		// own, and an answer that comes back for the card before neither
+		// settles nor counts — the same rule as the MBIM/NCM path above.
+		let gen = modem._cfg_plmn_gen ?? 0;
+
+		if (modem.protocol == 'qmi' && modem._cfg_plmn_at_gen !== gen &&
+		    type(modem.at?.send) == 'function' && plmn_mismatch(modem)) {
+			let cfg = modem.config;
+			let plmn = sprintf((modem_common.mnc_width(cfg.mnc) == 3) ? '%d%03d' : '%d%02d', +cfg.mcc, +cfg.mnc);
+			let on = modem.reg.plmn;
+
+			modem._cfg_plmn_at_gen = gen;
+			modem._cfg_plmn_busy = true;
+			modem._cfg_plmn_reg_seen = false;
+			log('notice', sprintf('modem %s: registered on %d/%02d although the configured PLMN is %s — selecting it with AT+COPS',
+				modem.id, +on.mcc, +on.mnc, plmn));
+
+			return modem.at.send(sprintf('AT+COPS=1,2,"%s"', plmn), (err) => {
+				modem._cfg_plmn_busy = false;
+				modem._cfg_plmn_reg_seen = false;
+
+				if (self.modems[modem.id]?.modem !== modem)
+					return;
+
+				// another card came in meanwhile: its own registration
+				// handling, with its own try
+				if ((modem._cfg_plmn_gen ?? 0) != gen)
+					return modem_registered(modem, data);
+
+				if (err)
+					log('warn', sprintf('modem %s: AT+COPS=1,2,"%s" refused: %J', modem.id, plmn, err));
+
+				modem_registered_rest(modem, data);
+			}, { timeout: CFG_PLMN_AT_TIMEOUT_MS });
+		}
+
 		note_plmn_mismatch(modem);
 
 		// the slot list once per modem object, so the inventory knows the
