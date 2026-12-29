@@ -135,25 +135,52 @@ export function install(self, o)
 		for (let e in (data?.mnc_pcs_digit ?? []))
 			pcs[sprintf('%d/%d', e.mcc, e.mnc)] = e.includes_pcs_digit ? 3 : 2;
 
+		// ONE ENTRY PER PLMN. TLV 0x10 lists a network once per RAT it was
+		// seen on, so a list taken as it comes repeats each operator: the ZTE
+		// MF286D showed 222/88 three times (UMTS, GSM, LTE; evidence:
+		// ddimension/wwand#4, 2026-12-29). The RATs are already merged per
+		// PLMN above, so the entries are merged too, keyed by the PLMN as
+		// rendered (310/030 and 310/30 stay two). The status bits are OR-ed,
+		// so a network current on one RAT is current.
+		let bits_of = {};
+		let by_plmn = {};
+
 		for (let e in (data?.network_information ?? [])) {
-			let bits = e.network_status ?? 0;
 			let w = pcs[sprintf('%d/%d', e.mcc, e.mnc)]
 				?? modem_common.mnc_width(e.mnc);
+			let plmn = sprintf('%d/%s', e.mcc, modem_common.mnc_text(e.mnc, w));
 
-			push(out, {
-				mcc: e.mcc, mnc: e.mnc, mnc_digits: w,
-				plmn: sprintf('%d/%s', e.mcc, modem_common.mnc_text(e.mnc, w)),
-				name: e.description ?? '',
-				status: scan_status(bits),
-				// extra scan flags carried in the status bitmask. PREFERRED is
-				// 0x40; 0x04 is HOME, and reading that instead would report the
-				// home network as "preferred" on every scan while the real bit
-				// is never seen.
-				roaming: (bits & NET_ROAMING) ? true : false,
-				home: (bits & NET_HOME) ? true : false,
-				preferred: (bits & NET_PREFERRED) ? true : false,
-				rats: rats[sprintf('%d/%d', e.mcc, e.mnc)] ?? [],
-			});
+			if (bits_of[plmn] == null) {
+				bits_of[plmn] = 0;
+				by_plmn[plmn] = {
+					mcc: e.mcc, mnc: e.mnc, mnc_digits: w,
+					plmn: plmn,
+					name: e.description ?? '',
+					// filled from the merged bits below; listed here so the
+					// keys keep their order in the ubus answer
+					status: null, roaming: false, home: false, preferred: false,
+					rats: rats[sprintf('%d/%d', e.mcc, e.mnc)] ?? [],
+				};
+				push(out, by_plmn[plmn]);
+			}
+
+			bits_of[plmn] |= (e.network_status ?? 0);
+
+			if (by_plmn[plmn].name == '' && e.description)
+				by_plmn[plmn].name = e.description;
+		}
+
+		for (let o in out) {
+			let bits = bits_of[o.plmn];
+
+			o.status = scan_status(bits);
+			// extra scan flags carried in the status bitmask. PREFERRED is
+			// 0x40; 0x04 is HOME, and reading that instead would report the
+			// home network as "preferred" on every scan while the real bit
+			// is never seen.
+			o.roaming = (bits & NET_ROAMING) ? true : false;
+			o.home = (bits & NET_HOME) ? true : false;
+			o.preferred = (bits & NET_PREFERRED) ? true : false;
 		}
 
 		return out;

@@ -387,6 +387,33 @@ run = () => {
 					'pcs scan: ...and it renders with its leading zero');
 				eq(zsc.operators[1].plmn, '310/260',
 					'pcs scan: a plain 3-digit MNC is unaffected');
+
+				// one entry per PLMN: TLV 0x10 lists a network once per RAT
+				mock.handlers.NETWORK_SCAN = {
+					network_information: [
+						{ mcc: 222, mnc: 88, network_status: 0x02, description: 'I WIND' },
+						{ mcc: 222, mnc: 1, network_status: 0x01, description: 'TIM' },
+						{ mcc: 222, mnc: 88, network_status: 0x02, description: 'I WIND' },
+						{ mcc: 222, mnc: 1, network_status: 0x02, description: 'TIM' },
+					],
+					radio_access_technology: [
+						{ mcc: 222, mnc: 88, radio_interface: 5 },
+						{ mcc: 222, mnc: 1, radio_interface: 8 },
+						{ mcc: 222, mnc: 88, radio_interface: 8 },
+						{ mcc: 222, mnc: 1, radio_interface: 4 },
+					],
+					scan_result: 0,
+				};
+
+				daemon.modem_scan('m0', (derr, dsc) => {
+					eq(derr, null, 'dedup scan: no error');
+					eq(map(dsc.operators, (o) => o.plmn), [ '222/88', '222/01' ],
+						'dedup scan: one entry per PLMN, in first-seen order');
+					eq(dsc.operators[0].rats, [ 'UMTS', 'LTE' ],
+						'dedup scan: the RATs of all its entries');
+					eq(dsc.operators[1].status, 'current',
+						'dedup scan: current on one RAT is current');
+				});
 			});
 
 			// a 2-digit MNC says so too, rather than leaving the modem to guess

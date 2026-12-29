@@ -1066,9 +1066,15 @@ case 'scan': {
 	if (res.running)
 		die('scan still running after 960 s; ask again with: ubus call wwand modem_scan_status');
 
+	// A REFUSED SCAN IS OFTEN AN ATTACHED ONE. The ZTE MF286D refused NAS
+	// and AT+COPS=? while attached and listed every network right after
+	// `wwandctl detach` (evidence: ddimension/wwand#4, 2026-12-29). The way
+	// out is named, not taken: detaching ends the data sessions, which a
+	// scan must not do on its own.
 	if (res.ok === false || res.error)
-		die(sprintf('scan failed: %s%s', res.error ?? 'unknown error',
-			res.detail ? sprintf(' (%J)', res.detail) : ''));
+		die(sprintf('scan failed: %s%s%s', res.error ?? 'unknown error',
+			res.detail ? sprintf(' (%J)', res.detail) : '',
+			res.error == 'at' ? '\nsome modems scan only while detached: wwandctl detach, then scan, then wwandctl attach (ends the data sessions meanwhile)' : ''));
 
 	// the operator entries as netsel_ops.uc builds them: `plmn`/`name`/`rats`
 	// from the NAS scan, `rat` from AT+COPS=?
