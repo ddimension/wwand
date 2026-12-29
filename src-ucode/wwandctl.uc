@@ -693,11 +693,12 @@ function cmd_collectd(argv)
 		return m ? (+m[1] == 1) : true;
 	};
 
-	// runs as long as collectd does: the cycle collector is off unless
-	// started (main.uc run_daemon, docs/gotchas.md)
-	gc('start', 0);
-
+	// runs as long as collectd does, and the cycle collector is off unless
+	// asked for: one full collection per round, from the top of the loop,
+	// for the reason main.uc run_daemon gives (docs/gotchas.md)
 	while (!orphaned()) {
+		gc();
+
 		// modem_telemetry, NOT status: it carries the same four per-modem
 		// numbers this loop needs (state/temperature/attempts/proto_errors) and
 		// none of the subscriber identifiers status() returns. That is what lets

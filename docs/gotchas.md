@@ -483,8 +483,15 @@ collector, and the ucode CLI starts it only with `-g <interval>` (main.c
 `gc('count')` ends at 20006 without the collector and at 13 with it (host and
 NR7101, 2026-12-28). In a daemon that is a leak for the lifetime of the
 process: ~30 MB a day, until the NR7101 had 2 MB left (ddimension/wwand#111).
-`main.uc run_daemon` and `wwandctl collectd` call `gc('start', 0)`; any
-other long-running ucode program needs the same.
+`main.uc run_daemon` runs a full `gc()` from a 60 s timer and `wwandctl
+collectd` one per round; any other long-running ucode program needs the same.
+
+**And not with `gc('start')`.** The started collector runs between any two
+instructions. Under ucode 2026.12.13 on the Chateau the daemon died 10-90 s after
+each start with it, without a message, while the same build with `gc()` from a
+timer ran clean (2026-12-29). The NR7101 on ucode 2026.07.09 had run a day with
+`gc('start', 0)` without a fault, so a test on one box proves nothing here.
+Collect from a timer, where the event loop calls in with nothing on the stack.
 
 ### A string decoder that passes every test you have is a correct decoder
 **Only for the inputs you tried, and ASCII is the trap.** `codec/mbim.uc`'s

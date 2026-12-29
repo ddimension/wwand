@@ -303,11 +303,12 @@ be decided by load order; `_wwand_apply_settings` builds the netifd update).
   interpreter; it is why the datapath plugins RETURN their implementation
   instead of registering it (`netlink.uc`, `docs/extending.md` §4). The
   `*_lazy.uc` shims are unaffected because they only hand back factories.
-- **The cycle collector is off unless started.** The ucode CLI runs it only
-  with `-g`; without it, anything that refers to itself (a forward-declared
-  self-calling closure) is never freed. `main.uc run_daemon` and
-  `wwandctl collectd` call `gc('start', 0)`; every long-running ucode
-  program needs it (docs/gotchas.md, evidence: ddimension/wwand#111).
+- **The cycle collector is off unless started — and start it from a timer.**
+  The ucode CLI runs it only with `-g`; without it, anything that refers to
+  itself (a forward-declared self-calling closure) is never freed. Never
+  `gc('start')`: under ucode 2026.12.13 it crashed the daemon within seconds
+  to minutes. `main.uc run_daemon` calls `gc()` from a 60 s timer, `wwandctl
+  collectd` once per round (docs/gotchas.md, evidence: ddimension/wwand#111).
 - **Module-level `export function f() {…}` MUST end with `};`** — the OpenWrt
   ucode parser errors ("Expecting ';'" at the next export) without it; the
   newer host-built ucode is lenient, so `run_tests.sh` does NOT catch this.

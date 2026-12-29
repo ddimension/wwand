@@ -203,10 +203,23 @@ function run_daemon()
 	// and a daemon running for weeks grows by it: ~30 MB a day on boxes
 	// whose ims plugin re-opens its clients every tick (HW-measured on the
 	// NR7101 and the Chateau, 2026-12-28; evidence: ddimension/wwand#111).
-	// 0 = ucode's default interval (GC_DEFAULT_INTERVAL, 1000 allocations).
-	gc('start', 0);
-
+	//
+	// A FULL COLLECTION FROM A TIMER, NOT gc('start'). The started collector
+	// runs between any two instructions, and under ucode 2026.12.13 on the
+	// Chateau the daemon died 10-90 s after its start with it, without a
+	// message — the build that ran stably before, with only that one line
+	// added. The same build with gc() from a 10 s timer ran clean
+	// (HW-tested 2026-12-29). A timer callback runs from the event loop,
+	// with nothing of the daemon's on the stack. Once a minute is plenty for
+	// a leak of ~20 kB per minute.
 	uloop.init();
+
+	let gc_tick;
+	gc_tick = () => {
+		gc();
+		uloop.timer(60000, gc_tick);
+	};
+	uloop.timer(60000, gc_tick);
 
 	// recovery counters live here (tmpfs, cleared by the reboot rung)
 	fs.mkdir('/tmp/wwand');
