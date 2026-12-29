@@ -2303,9 +2303,22 @@ let mk_modem = (lines) => ({
 	// a card: MANAGE CHANNEL gives channel 2, the USIM answers 61xx then its
 	// FCP, an unknown application 6a82
 	let mk = (extra) => {
-		let m = { sent: [], at_cmds: [], ...extra };
+		let m = { sent: [], at_cmds: [], olc_asked: [], olc_closed: [], ...extra };
 
 		m.uim = { request: (name, args, cb) => {
+			// the UIM logical channel: absent on the E392 (asked first since
+			// wwand-ims#4), present where `olc` is set
+			if (name == 'OPEN_LOGICAL_CHANNEL') {
+				push(m.olc_asked, a2h(args.aid));
+				return m.olc ? cb(null, { channel_id: 5, select_response: h2a('6201bb') })
+				             : cb({ error: 'qmi', code: 71 }, null);
+			}
+
+			if (name == 'LOGICAL_CHANNEL') {
+				push(m.olc_closed, args.channel_id);
+				return cb(null, {});
+			}
+
 			let a = a2h(args.apdu);
 
 			push(m.sent, [ name, args.channel_id ?? null, a ]);
@@ -2360,6 +2373,19 @@ let mk_modem = (lines) => ({
 	m = mk({ _apdu_be: 'at', _at_ccho_ok: true });
 	sim.apdu_open(m, 1, 'A0000000871002', (err) => { got.proven = err; });
 	eq([ got.proven, m.sent ], [ { error: 'ERROR' }, [] ], 'qmi_apdu: not behind an AT port that opens channels');
+
+	// the AT port has no CCHO, but QMI UIM opens the real AID (the discovery
+	// probed it with the ISD-R only): the UIM channel, before SEND_APDU
+	m = mk({ _apdu_be: 'at', olc: true });
+	sim.apdu_open(m, 1, 'A0000000871002', (err, ch) => { got.olc = err ?? ch; });
+	eq([ got.olc, m._apdu_be, m.olc_asked, m.sent ],
+	   [ { channel: 5, select_response: '6201bb' }, 'qmi', [ 'a0000000871002' ], [] ],
+	   'uim channel: a refused CCHO opens the AID over QMI UIM, and that transport stays');
+	sim.apdu_send(m, 1, 5, '00b0000010', (err, r) => { got.olc_send = err ?? r; });
+	sim.apdu_close(m, 1, 5, (err) => { got.olc_close = err; });
+	eq([ got.olc_send, m.sent[0]?.[1], got.olc_close, m.olc_closed, m.at_cmds ],
+	   [ '9000', 5, null, [ 5 ], [ 'AT+CCHO="A0000000871002"' ] ],
+	   'uim channel: send and close go over that channel id, not the AT port');
 
 	// a modem that denies SEND_APDU without a channel (EG25-G): the AT error stands
 	m = mk({ _apdu_be: 'at', deny: true });

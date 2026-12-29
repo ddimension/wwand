@@ -2528,6 +2528,13 @@ AT port has never opened a channel. The second case switches `_apdu_be` to
 `qmi_apdu` only once that open succeeded; a modem whose `CCHO` ever worked
 keeps AT.
 
+Before `qmi_apdu`, that refused open is tried over the **QMI UIM logical
+channel with the real AID**, and `_apdu_be` becomes `qmi` when it opens. The
+discovery probed the UIM channel with the ISD-R only, which a plain SIM may
+not answer, so a modem whose UIM channel works can still land on `at`: the ZTE
+MF289F did, its port refused `AT+CCHO="A0000000871002"`, and the IMS AKA never
+ran (wwand-ims#4, 2026-12-29).
+
 On MBIM, an `OPEN_CHANNEL` is checked against what the Microsoft extension
 defines: `Channel 0` or a SELECT status other than `90 00` / `91 XX` is a
 failure, and a failed open names its cause (`select_failed`,

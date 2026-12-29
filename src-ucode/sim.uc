@@ -2151,8 +2151,14 @@ export function apdu_open(modem, slot, aid_hex, cb, opts)
 		// THE AT PORT MAY NOT KNOW CCHO. `at` is chosen for having a port, not
 		// for having opened a channel (the discovery open fails the same way
 		// on every plain SIM). So a real open the modem refuses, on a port
-		// that never opened one, is tried over SEND_APDU alone, and that
-		// transport stays when it works (Huawei E392, see qmi_apdu_open).
+		// that never opened one, is tried over QMI UIM's logical channel with
+		// THIS AID, then over SEND_APDU alone, and the transport that works
+		// stays. The UIM channel comes first because the discovery probed it
+		// with the ISD-R AID only, which a plain SIM may not have: the ZTE
+		// MF289F landed on `at`, its port refused AT+CCHO="A0000000871002"
+		// with ERROR, and the IMS AKA never ran (evidence:
+		// ddimension/wwand-ims#4, 2026-12-29). SEND_APDU alone is for a UIM
+		// without the logical channel message (Huawei E392, qmi_apdu_open).
 		if (be == 'at')
 			return at_apdu_open(modem, aid_hex, (err, ch) => {
 				if (!err)
@@ -2161,13 +2167,24 @@ export function apdu_open(modem, slot, aid_hex, cb, opts)
 				if (!err || opts?.probe || modem._at_ccho_ok || !modem.uim || !refused_answer(err))
 					return cb(err, ch);
 
-				qmi_apdu_open(modem, slot, aid_hex, (e2, ch2) => {
+				let by_send_apdu = () => qmi_apdu_open(modem, slot, aid_hex, (e2, ch2) => {
 					if (e2)
 						return cb(err, null);
 
 					modem._apdu_be = 'qmi_apdu';
 					cb(null, ch2);
 				});
+
+				modem.uim.request('OPEN_LOGICAL_CHANNEL', {
+					slot: uim_slot(modem, slot), aid: hex_to_arr(aid_hex),
+				}, (e3, d3) => {
+					if (e3 || d3?.channel_id == null)
+						return by_send_apdu();
+
+					modem._apdu_be = 'qmi';
+					cb(null, { channel: d3.channel_id,
+					           select_response: arr_to_hex(d3.select_response) });
+				}, NOT_A_FAULT);
 			}, opts);
 
 		if (be == 'qmi_apdu')
