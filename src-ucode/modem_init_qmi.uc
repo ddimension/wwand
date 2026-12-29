@@ -119,6 +119,18 @@ export function install(self, o)
 				log('warn', sprintf('control SYNC unanswered (%s) — continuing, the version query is the real gate',
 					err?.error ?? 'error'));
 
+				// A competing reader is the one cause this message cannot
+				// itself name: cdc-wdm hands each response to one reader,
+				// and another process with the node open (a hung uqmi run
+				// without -t is the classic) takes them silently. Only a
+				// timeout says so — a modem that merely does not implement
+				// SYNC (the E182E above) answers other requests fine and
+				// the scan below finds nobody. modem_common.device_holders.
+				if (err?.error == 'timeout')
+					for (let h in modem_common.device_holders(self.device))
+						log('warn', sprintf('%s: pid %d (%s) also holds the device open — it takes the modem\'s answers; kill it and the next retry connects',
+							self.device, h.pid, h.cmd));
+
 				return step_services();
 			}
 
