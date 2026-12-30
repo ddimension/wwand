@@ -3193,7 +3193,8 @@ null) carry what the card last said about ITSELF, from the UIM indications
 wwand arms: a busy card (reads of ICCID, IMSI and the PIN state fail until it
 clears, which is why those rows can be missing), a provisioning session the card
 closed and why — `card removed`, `mandatory file missing` with the file id,
-`internal card recovery` — and a card activation that did not complete. Before
+`internal card recovery` (not `client request`: that is a QMI client closing
+its own session, wwand's AKA channel among them, logged at info only) — and a card activation that did not complete. Before
 these existed the card simply stopped answering and the protocol-error counter
 climbed at a modem that was explaining itself the whole time. Both are cleared
 on teardown: they belong to the card we were talking to.

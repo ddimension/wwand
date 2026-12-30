@@ -2947,6 +2947,14 @@ scenario('indications', {
 		closed_ind(2);
 		ok(index(modem.sim_note ?? '', 'session closed:') == 0, 'ind: ...one on the active slot is');
 		eq(modem.sim_note_for, '8949B', 'ind: ...tagged with the card it was reported for');
+		// cause 1 (client request) is a client's own close, not the card's
+		modem.sim_note = null;
+		modem.uim.dispatch({
+			kind: 'indication', msg_id: 0x0043,
+			tlvs: chr(0x01) + chr(1) + chr(0) + chr(2) +
+			      chr(0x13) + chr(4) + chr(0) + chr(1) + chr(0) + chr(0) + chr(0),
+		});
+		eq(modem.sim_note, null, 'ind: a close the client asked for is no card note');
 		modem.sim_note = null;
 		modem.sim_note_for = null;
 		modem.info.iccid = saved_iccid;

@@ -202,7 +202,7 @@ export function create(opts)
 	// clients, which delivers a synchronous `cancelled` to everything in flight —
 	// so an outer set_opmode callback that ignores its error re-arms tm.settle
 	// AFTER the cancel pass. The new timer fires with self.dms already null
-	// (modem.uc:2081) and set_opmode dereferences it unguarded (qmi_backend.uc:68),
+	// (modem.uc:2093) and set_opmode dereferences it unguarded (qmi_backend.uc:68),
 	// which in ucode is a throw inside a uloop callback: the daemon dies and procd
 	// respawns it. The MBIM twin carries the same guard (modem_mbim.uc:764, step_sim), and
 	// every QMI site that re-arms tm.settle needs it too.
@@ -1110,8 +1110,20 @@ export function create(opts)
 			let file = (data?.file_id != null)
 				? sprintf(' (file %04X)', data.file_id) : '';
 
-			log('warn', sprintf('uim session closed: %s%s', name, file));
-			note(sprintf('session closed: %s', name), data?.slot);
+			// Cause 1, "client request", is a close a QMI client asked for —
+			// in practice our own: the AKA path opens and closes a UIM
+			// logical channel per authentication, and the MF289F answers each
+			// close with this indication (HW-observed on the MF289F
+			// BD_VDFILMF289F1V1.0.0B03, 2026-12-30, evidence:
+			// ddimension/wwand-ims#4). It says nothing about the card, so it
+			// is not a warning and must not take sim_note, which `status`
+			// shows as the card's last word about itself.
+			if (+(cause ?? 0) == 1) {
+				log('info', sprintf('uim session closed: %s%s', name, file));
+			} else {
+				log('warn', sprintf('uim session closed: %s%s', name, file));
+				note(sprintf('session closed: %s', name), data?.slot);
+			}
 			emit('sim_session_closed', { cause: cause, cause_text: name,
 			                             file_id: data?.file_id ?? null });
 		});
