@@ -139,6 +139,13 @@ const BAND_OPTS = [ 'band_lte', 'band_nr', 'band_umts' ];
 // stage timeout is 300 s): 180 s, the same bound the wwand#4 test used
 const CFG_PLMN_AT_TIMEOUT_MS = 180000;
 
+// how long a non-QMI modem with `option mcc`/`mnc` may stay unregistered
+// before the configured selection is written without waiting for a
+// registration (on_modem_event, REGISTERING): long enough that a modem which
+// registers by itself takes the usual path in modem_registered, short beside
+// the registration timeout that would re-initialise it
+const CFG_PLMN_UNREG_MS = 30000;
+
 // Options the running modem reads on every use, so a reload hands them over
 // without a restart: anchor steering re-reads its switch every daemon tick
 // (steer_tick). A restart for them would drop every connection to change a
@@ -2272,6 +2279,39 @@ export function create(opts)
 			modem.sim_block = data ?? {};
 		else if (event == 'registered')
 			modem.sim_block = null;
+
+		// A MODEM THAT NEVER REGISTERS NEVER GETS ITS CONFIGURED PLMN. On MBIM
+		// and NCM the selection is written at the first registration
+		// (modem_registered), but a modem may not register anywhere without
+		// it: an FM350-GL with a roaming card came up after a cold start in
+		// manual mode with no PLMN (`+COPS: 1,255,""`), was rejected by
+		// 262/02 (cause 112) and stayed unregistered for an hour; the same
+		// AT+COPS=1,2,"26201" sent while unregistered registered it within
+		// seconds (ASRock J3455M, 2026-12-30). So a modem still REGISTERING
+		// after CFG_PLMN_UNREG_MS gets the selection now, with the same guards
+		// and the three tries; its registration then finds it done.
+		if (event == 'state') {
+			if (modem._cfg_plmn_unreg) {
+				modem._cfg_plmn_unreg.cancel();
+				modem._cfg_plmn_unreg = null;
+			}
+
+			if (data?.state == 'REGISTERING' && modem.protocol != 'qmi' &&
+			    modem.config?.mcc && modem.config?.mnc && !modem._cfg_plmn_done) {
+				let wait_ms = self.timing?.cfg_plmn_unreg_ms ?? CFG_PLMN_UNREG_MS;
+
+				modem._cfg_plmn_unreg = uloop.timer(wait_ms, () => {
+					modem._cfg_plmn_unreg = null;
+
+					if (self.modems[modem.id]?.modem === modem && modem.state == 'REGISTERING' &&
+					    !modem._cfg_plmn_busy) {
+						log('notice', sprintf('modem %s: not registered after %d s — setting the configured PLMN %s/%s now',
+							modem.id, wait_ms / 1000, modem.config.mcc, modem.config.mnc));
+						apply_cfg_plmn_now(modem);
+					}
+				});
+			}
+		}
 
 		// mirror lifecycle events onto the bus for listeners
 		switch (event) {
@@ -6916,9 +6956,18 @@ export function create(opts)
 			cancel_confirm(entry);
 		}
 
-		// a watchdog's pending repower fallback is the daemon's own too
-		for (let name, entry in self.modems)
+		// a watchdog's pending repower fallback is the daemon's own too, and
+		// so is the configured-PLMN write for a modem still unregistered: the
+		// modem stays in REGISTERING across a non-destructive stop, so no
+		// state event would cancel it
+		for (let name, entry in self.modems) {
 			entry.modem?.cancel_zero_rx_fallback?.();
+
+			if (entry.modem?._cfg_plmn_unreg) {
+				entry.modem._cfg_plmn_unreg.cancel();
+				entry.modem._cfg_plmn_unreg = null;
+			}
+		}
 
 		// the loop runs on for the plugins' hand-back (main.uc): nothing of
 		// the daemon's own may act in it — a tick would run the plugins

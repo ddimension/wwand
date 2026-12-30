@@ -490,7 +490,9 @@ config wwand_modem 'm0'
 	option mcc '262'                 # manual PLMN selection (optional, needs mnc)
 	option mnc '01'                  #   QMI writes it during its init; MBIM and NCM
 	                                 #   at the first registration of each modem
-	                                 #   start, through modem_set_network_selection
+	                                 #   start, or after 30 s unregistered (a modem
+	                                 #   that registers nowhere without it),
+	                                 #   through modem_set_network_selection
 	                                 #   (NAS / AT+COPS / MBIM, skipped when the
 	                                 #   modem already runs it); its interfaces are
 	                                 #   dialled after that, and a refused selection

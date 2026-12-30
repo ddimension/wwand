@@ -11,6 +11,13 @@ state buried at the top invites reading a months-old entry as present tense.
 
 ## Open threads (2026-11-27) — where the next session picks up
 
+- **Configured PLMN on a modem that never registers (2026-12-30).** After the
+  J3455's cold start the FM350-GL (MBIM) stood in manual mode with no PLMN
+  (`+COPS: 1,255,""`), was rejected by 262/02 (cause 112) and never
+  registered, so the MBIM/NCM path, which writes `option mcc`/`mnc` at the
+  first registration, never ran. A manual `AT+COPS=1,2,"26201"` registered it
+  within seconds. The daemon now writes it after 30 s in REGISTERING
+  (`CFG_PLMN_UNREG_MS`).
 - **Zero-rx watchdog: an idle link is not a stall (2026-12-30, #112).** The
   J3455's RM500Q interface carried no traffic (`rx 8 tx 8`); after 6 h the
   watchdog reset the modem, the reset took it off the PCIe bus (`mhi-pci-generic

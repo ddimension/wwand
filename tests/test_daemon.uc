@@ -1726,7 +1726,7 @@ uloop.run();
 			context: { create: (o) => ({ state: 'IDLE', name: o.name, modem: o.modem, config: o.config,
 			                             down: (cb) => cb ? cb() : null, modem_event: () => null }) },
 		};
-		let d = daemon_mod.create({ timing: TIMING, deps: { log: () => null,
+		let d = daemon_mod.create({ timing: { ...TIMING, cfg_plmn_unreg_ms: 20 }, deps: { log: () => null,
 			load_qmi: () => fake, load_mbim: () => fake } });
 
 		d.apply_config(config.parse({ network: {
@@ -1829,6 +1829,48 @@ uloop.run();
 		'cfg plmn: a refused selection is tried at most three times per modem');
 	d.shutdown();
 	refuse = false;
+
+	// A MODEM THAT NEVER REGISTERS still gets it: the FM350-GL sat in manual
+	// mode with no PLMN after a cold start and registered nowhere until the
+	// selection was written (J3455, 2026-12-30). Still REGISTERING after the
+	// wait (20 ms here) -> the selection goes out without a registration.
+	let spin = (ms) => { uloop.timer(ms, () => uloop.end()); uloop.run(); };
+	d = mk('mbim');
+	m = d.modems.m0.modem;
+	sent = [];
+	m.state = 'REGISTERING';
+	hook(m, 'state', { state: 'REGISTERING' });
+	spin(60);
+	ok(index(sent, 'AT+COPS=1,2,"26201"') >= 0, 'cfg plmn (unregistered): written after the wait');
+	ok(m._cfg_plmn_done === true, 'cfg plmn (unregistered): ...and settled, so the registration does not repeat it');
+	hook(m, 'registered', {});
+	eq(length(filter(sent, (c) => index(c, 'AT+COPS=1') == 0)), 1,
+		'cfg plmn (unregistered): the registration that follows sends nothing more');
+	d.shutdown();
+
+	// a modem that registers within the wait takes the usual path, once
+	d = mk('mbim');
+	m = d.modems.m0.modem;
+	sent = [];
+	m.state = 'REGISTERING';
+	hook(m, 'state', { state: 'REGISTERING' });
+	m.state = 'READY';
+	hook(m, 'state', { state: 'READY' });
+	hook(m, 'registered', {});
+	spin(60);
+	eq(length(filter(sent, (c) => index(c, 'AT+COPS=1') == 0)), 1,
+		'cfg plmn (registers in time): one selection, from the registration');
+	d.shutdown();
+
+	// QMI and an unconfigured modem: no timer at all
+	d = mk('qmi');
+	m = d.modems.m0.modem;
+	sent = [];
+	m.state = 'REGISTERING';
+	hook(m, 'state', { state: 'REGISTERING' });
+	spin(60);
+	eq(filter(sent, (c) => index(c, 'COPS') >= 0), [], 'cfg plmn (unregistered): a QMI modem is left to its own init');
+	d.shutdown();
 })();
 
 // --- a held modem is not dialled, parked or not; one that cannot be held says so
