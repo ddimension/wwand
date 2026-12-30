@@ -345,6 +345,32 @@ router side is an `extension` with the same username/password and a
 The called number is in the INVITE's `To` (the network's
 `P-Called-Party-ID`), the caller's in `From` (`P-Asserted-Identity`).
 
+### Asterisk as its own IMS UE: asterisk-ims (VoWiFi)
+
+The trunk above keeps the IMS UE on the router: Asterisk talks plain SIP to
+sipd. [ddimension/asterisk-ims](https://github.com/ddimension/asterisk-ims)
+is the other way round: the **Asterisk host** (Debian trixie) is the UE and
+reaches the IMS over **VoWiFi**, an IKEv2/EAP-AKA tunnel to the operator's
+ePDG over its own internet connection. The SIM's number becomes a line in
+Asterisk. The router needs no wwand-ims at all; it only lends the card's
+identity and AKA through the plugin
+[`wwand-simauth`](https://github.com/ddimension/wwand-simauth) (ubus
+`wwand.simauth` over HTTPS, one rpcd login, no raw APDU access) and keeps its
+data connection. On the Asterisk host run `ims-netd` (card, tunnel, network
+namespace, sec-agree), charon with `strongswan-ims-plugins`, and the Asterisk
+module `asterisk-ims`, all as Debian packages. The SIM may also sit in a card
+reader on that host, without a router. The setup is in its
+[docs/admin.md](https://github.com/ddimension/asterisk-ims/blob/main/docs/admin.md).
+
+Which one to take:
+
+| | wwand-ims (router UE) | asterisk-ims |
+|---|---|---|
+| IMS UE | the router (sipd) | the Asterisk host |
+| access | the modem's IMS PDN (VoLTE), or VoWiFi from the router (`wwand-ims-vowifi`) | VoWiFi only, from the Asterisk host |
+| on the router | `wwand-ims`, kernel IPsec + VRF | `wwand-simauth` only (or nothing, with a card reader on the host) |
+| phones | any SIP phone or PBX, registered at sipd | Asterisk's own endpoints |
+
 ### Forwarded calls
 
 A call forwarded to this number (e.g. a landline diverted to the mobile)

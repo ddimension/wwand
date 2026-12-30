@@ -152,6 +152,7 @@ hook into the daemon through a neutral plugin interface (`plugins.uc`, see
 | [`wwand-ipa`](https://github.com/ddimension/wwand-ipa) + `wwand-ipad` | SGP.32 IoT Profile Assistant: eSIM fleet management through an eIM (`DEPENDS wwand-esim`) + `luci-app-wwand-ipa` |
 | [`wwand-qlog`](https://github.com/ddimension/wwand-qlog) | `wwandctl qlog`: Quectel QLog diagnostic capture on the port wwand found |
 | [`wwand-ims`](https://github.com/ddimension/wwand-ims) | VoLTE / IMS for a LAN SIP phone or a PBX trunk: the router is its own IMS UE over the modem's IMS PDN (IMS-AKA, sec-agree ESP via the `wwand_io` xfrm binding), or the modem's own IMS over QMI; `wwandctl ims` + sipd (`DEPENDS wwand kmod-ipsec…`, see [docs/plugin-wwand-ims.md](docs/plugin-wwand-ims.md)) |
+| [`wwand-simauth`](https://github.com/ddimension/wwand-simauth) | a modem's SIM as the authentication token of another host: identity and AKA as ubus `wwand.simauth` over HTTPS, no raw APDU access. Used by [asterisk-ims](https://github.com/ddimension/asterisk-ims), which makes an Asterisk host (Debian) its own IMS UE over VoWiFi with the SIM's number as a line; see [docs/plugin-wwand-ims.md](docs/plugin-wwand-ims.md#asterisk-as-its-own-ims-ue-asterisk-ims-vowifi) |
 
 ## Quick start
 
