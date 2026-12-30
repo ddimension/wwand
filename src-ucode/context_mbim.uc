@@ -100,7 +100,8 @@ export function create(opts)
 
 	// zero-rx watchdog (parity with the QMI context): sample MBIM
 	// PACKET_STATISTICS while CONNECTED; if received packets stall for
-	// zero_rx_timeout, emit 'zero_rx' so the daemon usb-repowers the modem.
+	// zero_rx_timeout while packets go out (context_common rx_stall_watch),
+	// emit 'zero_rx' so the daemon recovers the modem.
 	// cdc_mbim's carrier does not reflect a silent bearer stall, so this is the
 	// only backstop for a wedged-but-"connected" data path.
 	let stats_timer = null;
@@ -232,7 +233,7 @@ export function create(opts)
 				self.stats = s;
 
 				let total = +(s.rx_packets ?? 0);
-				let stalled = rx_watch.feed(total);
+				let stalled = rx_watch.feed(total, s.tx_packets);
 
 				if (stalled != null) {
 					log('err', sprintf('no rx packets for %dms (rx %d tx %d from %s), tripping zero-rx recovery',

@@ -11,6 +11,15 @@ state buried at the top invites reading a months-old entry as present tense.
 
 ## Open threads (2026-11-27) — where the next session picks up
 
+- **Zero-rx watchdog: an idle link is not a stall (2026-12-30, #112).** The
+  J3455's RM500Q interface carried no traffic (`rx 8 tx 8`); after 6 h the
+  watchdog reset the modem, the reset took it off the PCIe bus (`mhi-pci-generic
+  … Recovery failed: -25`), and the reboot rung then rebooted the box, whose
+  other PCIe modems a warm reboot does not bring back.
+  `context_common.uc rx_stall_watch` now starts the clock only at the first
+  sample where tx moved and rx did not; all three backends pass tx. Not yet
+  HW-verified. Still open on that box: the MHI reset killing the RM500Q, and
+  the warm reboot losing the PCIe modems.
 - **Foxconn cell lock (2026-12-20, #105).** `cell_lock.uc` has a third
   dialect, `foxconn` (`AT^LTE_LOCK` / `AT^NR5G_LOCK`, T99W175 / Telit
   MV31-W), after `qmi`. Its lock applies only after a modem restart, so

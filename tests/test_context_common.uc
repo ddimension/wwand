@@ -98,6 +98,39 @@ for (let n = 1; n <= 10; n++)
 	tripped = w.feed(n) ?? tripped;
 eq(tripped, null, 'backwards: ten rising samples below the old high-water mark never trip');
 
+// an idle link — neither rx nor tx moves — is not a stall (wwand#112: an
+// unused RM500Q interface, rx 8 tx 8, was reset after 6 h)
+w = cc.rx_stall_watch({ limit_ms: () => 100, interval_ms: 50 });
+tripped = null;
+for (let n = 0; n < 20; n++)
+	tripped = w.feed(8, 8) ?? tripped;
+eq(tripped, null, 'idle: rx and tx both still never trips');
+
+// tx moving while rx stands still starts the clock, and it runs on from there
+// even when tx stops again
+w = cc.rx_stall_watch({ limit_ms: () => 100, interval_ms: 50 });
+eq(w.feed(8, 8), null, 'unanswered: prime');
+eq(w.feed(8, 8), null, 'unanswered: idle, clock not running');
+eq(w.feed(8, 9), null, 'unanswered: tx moved, rx did not -> +50ms');
+eq(w.feed(8, 9), 100, 'unanswered: clock keeps running without further tx, trips');
+
+// rx moving disarms: the next unanswered send starts a fresh window
+w = cc.rx_stall_watch({ limit_ms: () => 100, interval_ms: 50 });
+w.feed(8, 8); w.feed(8, 9);           // armed, 50ms
+eq(w.feed(9, 9), null, 'disarm: an answer clears the stall');
+eq(w.feed(9, 9), null, 'disarm: idle again, nothing counts');
+eq(w.feed(9, 9), null, 'disarm: still idle');
+eq(w.feed(9, 10), null, 'disarm: a new send starts at 50ms');
+eq(w.feed(9, 10), 100, 'disarm: ...and trips a full window after it');
+
+// reset() forgets the tx baseline: the first sample after it is no send
+w = cc.rx_stall_watch({ limit_ms: () => 100, interval_ms: 50 });
+w.feed(8, 8); w.feed(8, 9);
+w.reset();
+eq(w.feed(8, 500), null, 'reset tx: prime after reconnect');
+eq(w.feed(8, 500), null, 'reset tx: the new tx baseline is no send');
+eq(w.feed(8, 500), null, 'reset tx: still idle');
+
 // limit can change between samples (live config edit): honoured immediately
 let lim = 100;
 w = cc.rx_stall_watch({ limit_ms: () => lim, interval_ms: 50 });

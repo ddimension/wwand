@@ -217,15 +217,17 @@ let scenario_flow = {
 
 // --- scenario 2: zero-rx watchdog -------------------------------------------
 
+let s2_tx = 50;
 let scenario_zero_rx = {
 	name: 's2_zero_rx',
 	ctx_timing: { stats_interval: 5, zero_rx_ms: 8 },
 	handlers: () => base_handlers({
-		// constant rx packets -> a stall the watchdog must catch
-		PACKET_STATISTICS: {
-			in_octets: 1000, out_octets: 500, in_packets: 100, out_packets: 50,
+		// constant rx packets while tx climbs -> sent, unanswered: a stall the
+		// watchdog must catch (a frozen tx too would be an idle link, #112)
+		PACKET_STATISTICS: () => ({
+			in_octets: 1000, out_octets: 500, in_packets: 100, out_packets: s2_tx++,
 			in_errors: 0, out_errors: 0, in_discards: 0, out_discards: 0,
-		},
+		}),
 	}),
 	run: (env) => {
 		env.ctx.up((err) => {
@@ -248,13 +250,14 @@ let scenario_zero_rx = {
 // too, the trip still comes, and names its source.
 const NET_ROOT = sprintf('%s/wwand-test-net-%d', getenv('TMPDIR') ?? '/tmp', time());
 
-function net_write(dev, rx_packets) {
+function net_write(dev, rx_packets, tx_packets) {
 	let d = sprintf('%s/%s/statistics', NET_ROOT, dev);
 
+	tx_packets ??= 7;
 	system(sprintf("mkdir -p '%s'", d));
 
-	for (let f, v in { rx_packets: rx_packets, tx_packets: 7, rx_bytes: rx_packets * 100,
-	                   tx_bytes: 700, rx_errors: 0, tx_errors: 0, rx_dropped: 0, tx_dropped: 0 })
+	for (let f, v in { rx_packets: rx_packets, tx_packets: tx_packets, rx_bytes: rx_packets * 100,
+	                   tx_bytes: tx_packets * 100, rx_errors: 0, tx_errors: 0, rx_dropped: 0, tx_dropped: 0 })
 		fs.writefile(sprintf('%s/%s', d, f), sprintf('%d\n', v));
 }
 
@@ -285,9 +288,13 @@ let scenario_zero_counters = {
 				eq(env.ctx.stats?.source, 'netdev', 'zero counters: stats come from the netdev');
 				ok(env.ctx.stats?.rx_packets > 1, 'zero counters: ...with its numbers, not the modem zeros');
 
-				// the counter-check: the netdev stops too -> a real stall trips
+				// the counter-check: the netdev's rx stops while it still sends
+				// -> a real stall trips
+				let tx = 7;
+				tick = uloop.interval(4, () => net_write('wwtest0', rx, ++tx));
 				uloop.timer(120, () => {
-					ok(any_event(env.cevents, 'zero_rx'), 'zero counters: a frozen netdev still trips zero-rx');
+					tick.cancel();
+					ok(any_event(env.cevents, 'zero_rx'), 'zero counters: a netdev whose rx froze while it sends still trips zero-rx');
 					system(sprintf("rm -rf '%s'", NET_ROOT));
 					env.finish();
 				});

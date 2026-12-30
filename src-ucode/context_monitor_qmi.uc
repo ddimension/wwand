@@ -28,10 +28,11 @@ export function install(self, o)
 	let start_stats, stop_stats, sample_stats;
 	// (refresh_settings / schedule_settings_poll declared in the moved block)
 
-	// zero-rx watchdog (preserved: packet statistics sampled every 60s; no
-	// received packets for zero_rx_timeout -> the modem's recovery). The
-	// stall accumulator + threshold live in context_common (shared with the
-	// MBIM/NCM contexts); this context only feeds it its rx-packet total.
+	// zero-rx watchdog (packet statistics sampled every 60s; packets sent
+	// but none received for zero_rx_timeout -> the modem's recovery, an idle
+	// link never trips). The stall accumulator + threshold live in
+	// context_common rx_stall_watch (shared with the MBIM/NCM contexts); this
+	// context only feeds it its rx and tx packet totals.
 	let stats_timer = null;
 	let stats_interval = o.timing?.stats_interval ?? 60000;
 	// Which run of the monitor a sample belongs to. stop_stats() cancels the
@@ -242,7 +243,7 @@ export function install(self, o)
 				// zero-rx watchdog: rx-packet stall (no-op when disabled)
 				if (valid) {
 					let total = agg.rx_packets;
-					let stalled = rx_watch.feed(total);
+					let stalled = rx_watch.feed(total, agg.tx_packets);
 
 					if (stalled != null) {
 						// name the SOURCE and the numbers. This trip resets the

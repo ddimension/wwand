@@ -208,25 +208,52 @@ export function zero_rx_limit_ms(modem_config, timing)
 //   o.limit_ms    () => ms   — current stall threshold (0 disables the watch)
 //   o.interval_ms number     — wall time each sample represents
 //
-// Returns { reset(), feed(total) }:
-//   reset()      — call on (re)connect, before the first sample.
-//   feed(total)  — returns the stalled_ms when the stall limit is crossed
-//                  (the caller should then stop sampling + emit 'zero_rx'),
-//                  or null while the link is healthy / the watch is disabled.
+// Returns { reset(), feed(total, tx) }:
+//   reset()          — call on (re)connect, before the first sample.
+//   feed(total, tx)  — returns the stalled_ms when the stall limit is crossed
+//                      (the caller should then stop sampling + emit
+//                      'zero_rx'), or null while the link is healthy, idle,
+//                      or the watch is disabled. `tx` is the matching
+//                      cumulative transmit counter, or null where the source
+//                      has none.
+//
+// A STILL rx COUNTER ON A LINK NOTHING SENDS ON IS IDLE, NOT DEAD. The stall
+// clock therefore starts only at the first sample in which tx moved while rx
+// stood still — something went out and nothing came back — and from there runs
+// until rx moves again, whatever tx does. An interface that carries no traffic
+// at all (no route over it, a spare SIM) never trips: counting its silence
+// reset an idle RM500Q after 6 h with `rx 8 tx 8`, the reset took the modem off
+// the PCIe bus for good, and the reboot rung then rebooted a box whose two
+// other modems a warm reboot does not bring back (ASRock J3455M, 2026-12-29,
+// evidence: ddimension/wwand#112). Without a tx counter (tx null) every still
+// sample counts, as before: then idle and dead cannot be told apart. A send
+// path that is itself stuck does not move tx; that is the TX-stall watch's case
+// (tx_stall_watch, kernel tx timeouts), not this one.
 export function rx_stall_watch(o)
 {
 	let last = -1;
+	let last_tx = null;
+	let armed = false;
 	let stalled = 0;
 
 	return {
 		reset: function() {
 			last = -1;
+			last_tx = null;
+			armed = false;
 			stalled = 0;
 		},
 
-		feed: function(total) {
+		feed: function(total, tx) {
 			if (o.limit_ms() <= 0)
 				return null;
+
+			// any change of tx counts as "sent", a decrease too (a counter
+			// that changed source), for the same reason as rx below
+			let tx_moved = (tx != null && last_tx != null && tx != last_tx);
+
+			if (tx != null)
+				last_tx = tx;
 
 			// ANY change clears the stall, a decrease included. A cumulative rx
 			// counter that goes backwards has been reset or has changed source —
@@ -241,8 +268,14 @@ export function rx_stall_watch(o)
 			if (total != last || last < 0) {
 				last = total;
 				stalled = 0;
+				armed = false;
 				return null;
 			}
+
+			if (tx == null || tx_moved)
+				armed = true;
+			if (!armed)
+				return null;
 
 			stalled += o.interval_ms;
 

@@ -1596,12 +1596,16 @@ scenario('attach-index', {
 
 // --- K: zero-rx watchdog trips on stalled counters ---------------------------
 
+let zrx_tx = 50;
+
 scenario('zero-rx', {
 	config: { apn: 'web', pdp_type: 'ipv4' },
 	ctx_timing: { stats_interval: 5, zero_rx_ms: 12 },
 	handlers: {
 		GET_CURRENT_SETTINGS: V4_SETTINGS,
-		GET_PACKET_STATISTICS: { tx_packets_ok: 50, rx_packets_ok: 100 },   // never changes
+		// rx never changes while tx keeps climbing: sent and unanswered. A
+		// frozen tx too would be an idle link, which must not trip (#112).
+		GET_PACKET_STATISTICS: () => ({ tx_packets_ok: zrx_tx++, rx_packets_ok: 100 }),
 	},
 }, (ctx, mock, events, next) => {
 	ctx.up((err) => {

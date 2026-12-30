@@ -465,7 +465,9 @@ cycle, 16 → modem offline/reset, 24 → **hardware repower** — a modem/board
 (replacing the old external `usb-repower` tool) — > `failreboot` → system
 reboot. QMI request errors have a separate ceiling (25 → reboot). Counters
 persist in tmpfs across daemon restarts and are intentionally cleared by
-reboot. A zero-rx watchdog (packet stats delta, or the daemon's TX-stall watch)
+reboot. A zero-rx watchdog (packet stats delta, counted from the first packet
+sent without an answer so that an idle link never trips; or the daemon's
+TX-stall watch)
 **resets the modem**, soft first like `modem_reset` below: a reset-line pulse
 or a power cut stops the modem mid-write, and on a stalled data path the
 control channel usually still answers (#76). The board's hardware repower is

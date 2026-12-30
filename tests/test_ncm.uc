@@ -791,10 +791,16 @@ push(scenarios, {
 
 // --- s3: zero-rx watchdog ---------------------------------------------------
 
+let s3_tx = 500;
+let s3_qgdcnt = { re: /^AT\+QGDCNT\?$/, lines: [ '+QGDCNT: 500,1000' ] };
+s3_qgdcnt.on_write = () => { s3_qgdcnt.lines = [ sprintf('+QGDCNT: %d,1000', ++s3_tx) ]; };
+
 push(scenarios, {
 	name: 's3_zero_rx',
-	// constant rx bytes -> a stall the watchdog must catch
-	script: script([ { re: /^AT\+QGDCNT\?$/, lines: [ '+QGDCNT: 500,1000' ] } ]),
+	// constant rx bytes while tx climbs -> sent, unanswered: a stall the
+	// watchdog must catch (a frozen tx too would be an idle link, #112).
+	// on_write runs before .lines is read, so each answer counts one up.
+	script: script([ s3_qgdcnt ]),
 	cconfig: { apn: 'internet', pdp_type: 'ipv4', mux_id: 0 },
 	ctx_timing: { stats_interval: 5, zero_rx_ms: 8 },
 	run: (env) => {

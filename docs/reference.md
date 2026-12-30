@@ -650,7 +650,11 @@ config wwand_modem 'm0'
 	option zero_rx_timeout '21600'   # no-rx watchdog in seconds (0 = off): resets the
 	                                 #   modem; a board that can repower does so when
 	                                 #   the reset is refused or the modem is still on
-	                                 #   the bus after reset_fallback
+	                                 #   the bus after reset_fallback. The time counts
+	                                 #   from the first packet sent without an answer:
+	                                 #   an idle link (rx and tx both still) never
+	                                 #   trips; where no tx counter is read, every
+	                                 #   still rx sample counts
 	option tx_stall_timeout '120'    # s: the kernel reports the data netdev's transmit
 	                                 #   queue stuck ("NETDEV WATCHDOG") for this long ->
 	                                 #   the same recovery as zero-rx; 0 = only watch and

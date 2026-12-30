@@ -55,7 +55,8 @@ export function create(opts)
 
 	// zero-rx watchdog + bearer-liveness poll (parity with the QMI/MBIM
 	// contexts): while CONNECTED, sample the vendor byte counters and netdev
-	// status; a stalled rx byte count trips 'zero_rx', a lost netdev binding
+	// status; a stalled rx byte count while tx bytes go out trips 'zero_rx'
+	// (context_common rx_stall_watch), a lost netdev binding
 	// tears the session down as 'disconnected'.
 	let stats_timer = null;
 	// the one-shot address-read retry (read_rdp_activating). Tracked and
@@ -200,9 +201,9 @@ export function create(opts)
 		// is the one backend where that has to be said. QMI builds only the
 		// requested family's clients (context.uc:188 wanted_families), so a
 		// v4-only context has no v6 client to report anything at all. MBIM
-		// sends the effective type as CONNECT's ip_type (context_mbim.uc:402)
+		// sends the effective type as CONNECT's ip_type (context_mbim.uc:403)
 		// and a conforming modem answers in kind — though its builder would
-		// take a v6 half if one came back anyway (context_mbim.uc:154), so that
+		// take a v6 half if one came back anyway (context_mbim.uc:155), so that
 		// is protocol trust rather than a structural guarantee. Codex review
 		// was right to narrow that claim, 2026-09-22.
 		// The AT path reads the context back instead, and a modem that carried
@@ -520,7 +521,7 @@ export function create(opts)
 
 				if (p.rx_bytes != null) {
 					let total = +p.rx_bytes;
-					let stalled = rx_watch.feed(total);
+					let stalled = rx_watch.feed(total, p.tx_bytes);
 
 					if (stalled != null) {
 						log('err', sprintf('no rx bytes for %dms, tripping zero-rx recovery', stalled));
@@ -608,7 +609,7 @@ export function create(opts)
 					self.stats = { tx_bytes: s.tx_bytes, rx_bytes: s.rx_bytes };
 
 					let total = +(s.rx_bytes ?? 0);
-					let stalled = rx_watch.feed(total);
+					let stalled = rx_watch.feed(total, s.tx_bytes);
 
 					if (stalled != null) {
 						log('err', sprintf('no rx bytes for %dms, tripping zero-rx recovery', stalled));

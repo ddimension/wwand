@@ -1824,11 +1824,11 @@ export function create(opts)
 	//
 	//   - CONNECTED is sufficient but not necessary. An MBIM attempt aborted
 	//     while the modem was still answering sets `activated` from the late
-	//     reply (context_mbim.uc:443-447), so an IDLE context can be holding a
+	//     reply (context_mbim.uc:444-448), so an IDLE context can be holding a
 	//     session that only down() will tear down.
 	//   - ACTIVATING is not "no session yet" either: MBIM sets `activated`
-	//     before it queries the IP configuration (context_mbim.uc:487-488), NCM
-	//     before it reads its own (context_ncm.uc:756), and QMI can have
+	//     before it queries the IP configuration (context_mbim.uc:488-489), NCM
+	//     before it reads its own (context_ncm.uc:757), and QMI can have
 	//     activated families while settings are still being fetched.
 	//
 	// Each backend's down() already knows exactly what it holds. Asking it is
@@ -1838,7 +1838,7 @@ export function create(opts)
 	//
 	// AND THE RECONNECT IS STARTED HERE, not inferred from the `down` event.
 	// context_ncm.down() returns WITHOUT emitting it when the activation has
-	// not set `activated` yet (context_ncm.uc:901-904) — so a mid-dial NCM
+	// not set `activated` yet (context_ncm.uc:902-905) — so a mid-dial NCM
 	// context would have gone IDLE with `wanted` still true and nothing
 	// scheduled, wedged by the very handler meant to restart it. enter_
 	// reconnecting returns on an armed hold timer, and every emitting backend
