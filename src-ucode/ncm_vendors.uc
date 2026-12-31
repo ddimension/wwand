@@ -192,7 +192,7 @@ function assign_family(tokens, is_v6)
 
 export function parse_cgcontrdp(lines)
 {
-	let v4 = [], v6 = [];
+	let v4 = [], v6 = [], apn = null;
 
 	for (let l in (lines ?? [])) {
 		let m = match(l, /\+CGCONTRDP:\s*(.*)/);
@@ -212,6 +212,12 @@ export function parse_cgcontrdp(lines)
 		//   field 4 = <gw_addr>                      / can carry an address
 		//   field 5+ = <DNS_prim>, <DNS_sec>, <P-CSCF...>
 		let fields = split(replace(m[1], /"/g, ''), ',');
+
+		// field 2 = <APN> (3GPP TS 27.007 +CGCONTRDP): the APN the context
+		// runs on, the network's default for one dialled without — the
+		// first line that carries one wins (a v4 and a v6 line repeat it)
+		if (apn == null && length(fields) > 2 && trim(fields[2]) != '')
+			apn = trim(fields[2]);
 
 		for (let i = 0; i < length(fields); i++) {
 			let addr_slot = (i == 3 || i == 4);
@@ -235,7 +241,7 @@ export function parse_cgcontrdp(lines)
 		}
 	}
 
-	return { ipv4: assign_family(v4, false), ipv6: assign_family(v6, true) };
+	return { ipv4: assign_family(v4, false), ipv6: assign_family(v6, true), apn: apn };
 };
 
 // +CGPADDR: <cid>,"<v4>","<v6>" (quoted or bare) -> { addr, v6 } or null.
@@ -1420,11 +1426,17 @@ export const VENDORS = {
 		// generic path and never reaches CGPADDR.
 		ip_config: (modem, cid, cfg, cb) => {
 			modem.at.send(sprintf('AT+CGCONTRDP=%d', cid), (err, res) => {
+				// a CGCONTRDP with an APN and no address still names the APN:
+				// carried over to the CGPADDR answer below (status net_apn)
+				let apn = null;
+
 				if (!err) {
 					let rdp = parse_cgcontrdp(res?.lines);
 
 					if (rdp.ipv4?.addr || rdp.ipv6?.addr)
 						return cb(null, rdp);
+
+					apn = rdp.apn;
 				}
 
 				modem.at.send(sprintf('AT+CGPADDR=%d', cid), (e2, r2) => {
@@ -1443,7 +1455,7 @@ export const VENDORS = {
 					if (!v4 && cfg.pdp_type != 'ipv6')
 						return cb(err ?? 'no address assigned');
 
-					cb(null, { ipv4: v4, ipv6: null });
+					cb(null, { ipv4: v4, ipv6: null, apn: apn });
 				}, { timeout: 8000 });
 			}, { timeout: 15000 });
 		},

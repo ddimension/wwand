@@ -3329,6 +3329,17 @@ eq(ev4.ipv4?.prefix, null, 'CGCONTRDP: embedded-v4 /32 (no mask token)');
 eq(ev4.ipv6?.addr, '2001:4860:4860:0:0:0:0:8888', 'CGCONTRDP: v6 untouched by the embedded token');
 eq(ev4.ipv6?.gateway, '2001:4860:0:0:0:0:0:1', 'CGCONTRDP: v6 gateway intact');
 
+// field 2 of +CGCONTRDP is the APN the context runs on — the network's default
+// for one dialled without (as a Foxconn T99W175 on Telenor SE answered for a
+// cid with an empty APN, ddimension/luci-app-wwand#19, 2026-12-31)
+let rdp_apn = ncm_vendors.parse_cgcontrdp([
+	'+CGCONTRDP: 1,0,fwa.example.net,10.20.30.40,,192.0.2.53,192.0.2.54',
+]);
+eq(rdp_apn.apn, 'fwa.example.net', 'CGCONTRDP: the APN from field 2');
+eq(ev4.apn, 'apn', 'CGCONTRDP: a quoted APN is read without its quotes');
+eq(ncm_vendors.parse_cgcontrdp([ '+CGCONTRDP: 1,0,,10.20.30.40' ]).apn, null,
+	'CGCONTRDP: an empty APN field is none');
+
 // +CTZV NITZ frame (Fibocom T700 format): yy/MM/dd,hh:mm:ss±quarter-hours
 let tzv = modem_common.nitz_ctzv('+CTZV: "26/08/19,14:00:00+32"');
 

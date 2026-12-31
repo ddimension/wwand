@@ -341,6 +341,28 @@ export function tlv_string(tlvs, type)
 	return null;
 };
 
+// The AccessString a MBIMEx v3 Connect response ends with: the APN the
+// session runs on, as the modem reports it. The fixed part is SessionId,
+// ActivationState, VoiceCallState, IpType (u32 each), ContextType (uuid),
+// NwError, MediaPreference (u32 each) = 40 bytes, then the AccessString TLV,
+// then the unnamed IEs (libmbim 1.32.0, mbim-service-ms-basic-connect-v3.json,
+// "Connect" response). null when the modem sent none or an empty one.
+export const CONNECT_V3_FIXED_LEN = 40;
+
+export function connect_v3_access_string(info)
+{
+	let tlvs = decode_tlvs(info, CONNECT_V3_FIXED_LEN);
+
+	// the AccessString is the TLV AT that position, not any WCHAR_STR further
+	// on: an unnamed IE may be a string too
+	if (!length(tlvs) || tlvs[0].type != TLV_WCHAR_STR)
+		return null;
+
+	let s = utf16le_decode(tlvs[0].data);
+
+	return (s != null && s != '') ? s : null;
+};
+
 export const ACCESS_MEDIA_UNKNOWN = 0;
 
 export function encode_connect_v3(a)

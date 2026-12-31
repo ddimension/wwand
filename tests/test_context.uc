@@ -708,6 +708,24 @@ scenario('flags-ims', {
 	});
 });
 
+// A session dialled WITHOUT an APN: the modem reports the one the network
+// chose (GET_CURRENT_SETTINGS TLV 0x14), and status() carries it as net_apn —
+// under 5G SA the only place the network's default APN shows
+// (ddimension/luci-app-wwand#19). Before the session is up it is not there.
+scenario('net-apn', {
+	config: { apn: '', pdp_type: 'ipv4' },
+	handlers: {
+		GET_CURRENT_SETTINGS: { ...V4_SETTINGS, apn: 'fwa.example.net' },
+	},
+}, (ctx, mock, events, next) => {
+	eq(ctx.status().net_apn, null, 'net_apn: none before the session is up');
+	ctx.up((err) => {
+		eq(err, null, 'net_apn: connects');
+		eq(ctx.status().net_apn, 'fwa.example.net', 'net_apn: the APN the modem reports for the session');
+		next();
+	});
+});
+
 // an IPv6 IMS PDN: the IPv6 list 0x2E, together with an IPv4 list if any
 scenario('flags-ims-v6', {
 	config: { apn: 'ims', pdp_type: 'ipv6', ims: true },

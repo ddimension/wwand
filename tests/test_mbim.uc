@@ -830,6 +830,23 @@ eq(mbim.service_name('00000000-0000-0000-0000-0000000000ff'),
 	eq(length(two), 2, 'tlv: both TLVs are found across the padding');
 	eq(mbim.tlv_string([ two[0] ]), 'abc', 'tlv: ...the first reads');
 	eq(mbim.tlv_string([ two[1] ]), 'zz', 'tlv: ...and so does the one behind the pad');
+
+	// MBIMEx v3 Connect answer: 40 fixed bytes (SessionId, ActivationState,
+	// VoiceCallState, IpType, ContextType uuid, NwError, MediaPreference), then
+	// the AccessString TLV, then the unnamed IEs (libmbim 1.32.0). "fwa" is
+	// 6 bytes of UTF-16LE plus 2 of padding.
+	let fixed = '01000000' + '01000000' + '00000000' + '03000000' +
+		'7e5e2a7e4e6f7272a423f6e98e8e1db3' + '00000000' + '00000000';
+	eq(mbim.connect_v3_access_string(hex2buf(fixed +
+		'0a00000206000000' + '660077006100' + '0000')), 'fwa',
+		'connect v3: the AccessString after the 40 fixed bytes');
+	eq(mbim.connect_v3_access_string(hex2buf(fixed + '0a00000000000000')), null,
+		'connect v3: an empty AccessString is none');
+	eq(mbim.connect_v3_access_string(hex2buf(fixed)), null,
+		'connect v3: a v1-sized answer has none');
+	eq(mbim.connect_v3_access_string(hex2buf(fixed +
+		'0d00000004000000' + '01020304')), null,
+		'connect v3: a different TLV in that position is not taken for the APN');
 })();
 
 // --- extended Device Caps (CID 6): reordered AND part-TLV in v3 -------------

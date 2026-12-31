@@ -1087,6 +1087,16 @@ export function create(opts)
 			if (err)
 				return done({ stage: 'settings', err: err });
 
+			// The APN the session runs on, as the modem reports it (TLV 0x14,
+			// requested by REQ_SETTINGS_DEFAULT bit 3, libqmi 1.38). For a
+			// session dialled without one this is the network's choice — the
+			// subscription's default APN/DNN — which is the only place it can
+			// be read under 5G SA, where there is no EPS attach to report it
+			// (ddimension/luci-app-wwand#19). Kept per context, not in the
+			// family settings: those go to netifd.
+			if (data.apn != null && data.apn != '')
+				self.net_apn = data.apn;
+
 			// IMS PDN: the P-CSCF addresses from the PCO, IPv4 (0x23) and
 			// IPv6 (0x2E) lists, whichever the network sent
 			let pcscf = null;
@@ -1216,6 +1226,7 @@ export function create(opts)
 		let profile = resolve_profile();
 		let fams = wanted_families();
 
+		self.net_apn = null;   // a new session reports its own
 		set_state('PREPARING');
 
 		// mux 2+: find or create the interface's own profile first; one that
@@ -1532,6 +1543,7 @@ export function create(opts)
 			channel_rate: (self.state == 'CONNECTED') ? self.channel_rate : null,
 			bearer: (self.state == 'CONNECTED') ? self.bearer : null,
 			dormancy: (self.state == 'CONNECTED') ? self.dormancy : null,
+			net_apn: (self.state == 'CONNECTED') ? self.net_apn : null,
 			families: map(keys(self.families), (k) => ({
 				family: +k,
 				cid: self.families[k].client?.cid,

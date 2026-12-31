@@ -328,6 +328,20 @@ export function create(opts)
 	// (21) (HW-observed, RM520N-GL, 2026-09-19). That applies to the DEACTIVATE
 	// as much as to the activation: branching only the up path would leave a
 	// session the modem still holds, while the context reports itself down.
+	// The v1 fields of a v3 Connect answer, plus the APN the modem reports for
+	// the session (the tail's AccessString). For a session dialled without
+	// one that is the network's default APN/DNN, which under 5G SA nothing
+	// else reports (ddimension/luci-app-wwand#19). Whether a firmware fills it
+	// in, or echoes the empty request, is the firmware's.
+	let v3_answer = (info) => {
+		let d = mbimmod.decode_info(bc.commands.CONNECT.response, info);
+
+		if (d)
+			d.access_string = mbimmod.connect_v3_access_string(info);
+
+		return d;
+	};
+
 	let send_connect = (args, cb, opts) => {
 		if (!mbimmod.mbimex_v3(self.modem.mbim))
 			return self.modem.command('CONNECT', 'set', args, cb, opts);
@@ -337,13 +351,12 @@ export function create(opts)
 		// NwError + MediaPreference, AccessString, UnnamedIes — so the v1 six
 		// are an exact byte prefix of it (libmbim 1.32.0,
 		// mbim-service-ms-basic-connect-v3.json vs -basic-connect.json,
-		// checked 2026-09-20). The tail is the modem echoing back what it chose;
-		// nothing here reads it, and decoding it would only be a second thing to
-		// keep in step. The REQUEST is the half that genuinely differs.
+		// checked 2026-09-20); v3_answer adds the AccessString from the tail.
+		// The REQUEST is the half that genuinely differs.
 		return self.modem.mbim.command_raw(bc.service, bc.commands.CONNECT.cid,
 			mbimmod.encode_connect_v3(args),
 			(err, info) => cb(err, err ? null
-				: mbimmod.decode_info(bc.commands.CONNECT.response, info)),
+				: v3_answer(info)),
 			{ timeout: opts?.timeout, name: 'CONNECT' });
 	};
 
@@ -365,7 +378,7 @@ export function create(opts)
 		return self.modem.mbim.command_raw(bc.service, bc.commands.CONNECT.cid,
 			mbimmod.encode_info({ session_id: 'u32' }, { session_id: wire_session() }),
 			(err, info) => cb(err, err ? null
-				: mbimmod.decode_info(bc.commands.CONNECT.response, info)),
+				: v3_answer(info)),
 			{ timeout: 10000, name: 'CONNECT', cmd_type: mbimmod.CMD_QUERY });
 	};
 
@@ -394,6 +407,7 @@ export function create(opts)
 
 		let gen = ++up_gen;
 
+		self.net_apn = null;   // a new session reports its own
 		set_state('ACTIVATING');
 
 		// empty APN = network default: MBIM CONNECT with a blank access string
@@ -488,6 +502,7 @@ export function create(opts)
 
 			// the modem now holds the session — any later failure must deactivate
 			activated = true;
+			self.net_apn = data.access_string;   // v3 only; null on v1
 
 			// query the assigned IP configuration
 			self.modem.command('IP_CONFIGURATION', 'query',
@@ -695,10 +710,13 @@ export function create(opts)
 			// what the modem is actually tagged with, when a datapath remaps it
 			wire_session_id: (wire_session() != self.session_id) ? wire_session() : null,
 			settings: self.settings,
+			// the APN the modem reports for the session (MBIMEx v3 Connect
+			// answer): see v3_answer
+			net_apn: (self.state == 'CONNECTED') ? self.net_apn : null,
 			// AND THE REASON THE LAST BRING-UP FAILED. _fail has maintained
 			// this since MBIM got QMI parity, and status() never carried it —
 			// so the field was built, twice over (see _fail), and nothing
-			// could ever read it. context.uc:1399 has surfaced the QMI twin
+			// could ever read it. context.uc:1410 has surfaced the QMI twin
 			// all along.
 			last_error: self.last_error,
 			stats: (self.state == 'CONNECTED') ? self.stats : null,

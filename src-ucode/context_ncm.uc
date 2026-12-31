@@ -201,7 +201,7 @@ export function create(opts)
 		// is the one backend where that has to be said. QMI builds only the
 		// requested family's clients (context.uc:188 wanted_families), so a
 		// v4-only context has no v6 client to report anything at all. MBIM
-		// sends the effective type as CONNECT's ip_type (context_mbim.uc:403)
+		// sends the effective type as CONNECT's ip_type (context_mbim.uc:417)
 		// and a conforming modem answers in kind — though its builder would
 		// take a v6 half if one came back anyway (context_mbim.uc:155), so that
 		// is protocol trust rather than a structural guarantee. Codex review
@@ -360,7 +360,7 @@ export function create(opts)
 	// than asking the question again.
 	let read_rdp_once = (cb) => {
 		// THE VENDOR BRANCH NEEDS THE SAME GUARD. It dereferences modem.at
-		// itself (ncm_vendors.uc:1422, :1666 and friends) instead of going
+		// itself (ncm_vendors.uc:1428, :1666 and friends) instead of going
 		// through at_send, and the NCM teardown nulls modem.at without
 		// notifying the contexts — so an ACTIVATING context whose retry fires a
 		// second later used to call `.send` on null. A throw inside a uloop
@@ -438,6 +438,9 @@ export function create(opts)
 
 			if (!next.ipv4 && !next.ipv6)
 				return;   // transient/empty read — keep current settings
+
+			if (rdp?.apn != null)
+				self.net_apn = rdp.apn;
 
 			with_delegated(next, () => {
 				if (self.state != 'CONNECTED')
@@ -724,6 +727,7 @@ export function create(opts)
 		let vendor = self.modem.vendor;
 		let dial = self.modem.dial;
 
+		self.net_apn = null;   // a new session reports its own
 		set_state('ACTIVATING');
 
 		// 1. program the PDP context + auth (CGDCONT + vendor auth carrying
@@ -765,6 +769,9 @@ export function create(opts)
 							return self._fail({ stage: 'ip_config', err: e2 });
 
 						self.settings = build_settings(rdp);
+						// the APN CGCONTRDP reports (ncm_vendors parse_cgcontrdp);
+						// a vendor reader that has none leaves it null
+						self.net_apn = rdp?.apn;
 
 						// an ipv6-only PDP legitimately carries no static address
 						// (host v6 = the modem's RA/SLAAC, host v4 = the separate
@@ -1081,6 +1088,7 @@ export function create(opts)
 			protocol: 'ncm',
 			cid: self.cid,
 			settings: self.settings,
+			net_apn: (self.state == 'CONNECTED') ? self.net_apn : null,
 			stats: (self.state == 'CONNECTED') ? self.stats : null,
 			uptime: (self.state == 'CONNECTED' && self.connected_since)
 				? (context_common.mono() - self.connected_since) : null,

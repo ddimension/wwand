@@ -248,6 +248,11 @@ function cmd_status(args)
 				c.sim.state ? sprintf('  [%s]', c.sim.state) : '',
 				c.sim.reason ? sprintf('  %s', c.sim.reason) : '');
 
+		// the APN the modem reports for the session: for one dialled without
+		// an APN, the network's default (status net_apn)
+		if (c.net_apn)
+			printf('  apn         %s (reported by the modem)\n', c.net_apn);
+
 		let s = (c.state == 'CONNECTED')
 			? call('context_settings', { context: name })?.settings : null;
 

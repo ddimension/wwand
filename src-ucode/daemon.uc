@@ -1831,11 +1831,11 @@ export function create(opts)
 	//
 	//   - CONNECTED is sufficient but not necessary. An MBIM attempt aborted
 	//     while the modem was still answering sets `activated` from the late
-	//     reply (context_mbim.uc:444-448), so an IDLE context can be holding a
+	//     reply (context_mbim.uc:458-462), so an IDLE context can be holding a
 	//     session that only down() will tear down.
 	//   - ACTIVATING is not "no session yet" either: MBIM sets `activated`
-	//     before it queries the IP configuration (context_mbim.uc:488-489), NCM
-	//     before it reads its own (context_ncm.uc:757), and QMI can have
+	//     before it queries the IP configuration (context_mbim.uc:502-503), NCM
+	//     before it reads its own (context_ncm.uc:761), and QMI can have
 	//     activated families while settings are still being fetched.
 	//
 	// Each backend's down() already knows exactly what it holds. Asking it is
@@ -1845,7 +1845,7 @@ export function create(opts)
 	//
 	// AND THE RECONNECT IS STARTED HERE, not inferred from the `down` event.
 	// context_ncm.down() returns WITHOUT emitting it when the activation has
-	// not set `activated` yet (context_ncm.uc:902-905) — so a mid-dial NCM
+	// not set `activated` yet (context_ncm.uc:909-912) — so a mid-dial NCM
 	// context would have gone IDLE with `wanted` still true and nothing
 	// scheduled, wedged by the very handler meant to restart it. enter_
 	// reconnecting returns on an armed hold timer, and every emitting backend
@@ -3374,7 +3374,7 @@ export function create(opts)
 		// entry.modem.stop() has just closed. One orphan per removal, and its
 		// late events can arm a spurious reconnect-hold on the rebuilt entry.
 		// `lost` is built for exactly this — it stops the monitor and destroys
-		// the family clients without attempting QMI cleanup (context.uc:1333).
+		// the family clients without attempting QMI cleanup (context.uc:1344).
 		for (let cname, centry in self.contexts) {
 			if (centry.cfg.modem == name && centry.ctx)
 				centry.ctx.modem_event('lost');
@@ -5919,6 +5919,13 @@ export function create(opts)
 				l3_device: derive_netdev(entry),
 				state: entry.ctx?.state ?? 'UNBOUND',
 				last_error: entry.ctx?.last_error,
+				// The APN the session runs on, as the modem reports it (QMI
+				// current settings, MBIMEx v3 Connect answer, +CGCONTRDP). For
+				// an interface dialled without an APN this is the network's
+				// default — under 5G SA the only place to see it, as there is
+				// no EPS attach (ddimension/luci-app-wwand#19). null when the
+				// modem reports none, or the session is not up.
+				net_apn: (entry.ctx?.state == 'CONNECTED') ? entry.ctx?.net_apn : null,
 				// the modem holds this interface's APN back after network
 				// rejections (note_throttle): { apn, seconds_left } while it
 				// lasts, seconds_left null when the modem gave no time

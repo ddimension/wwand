@@ -2403,7 +2403,7 @@ every method to it.
 | `modem_datapath` | `modem` | datapath diagnostics: driver/protocol, mux channels, aggregation state, netdev counters |
 | `migrate` | `interfaces?`, `apply?` | plan (default) or apply the config migration of the named (or all) stock `proto qmi`/`mbim`/`ncm` interfaces to the network-native `proto wwand` model (same engine as the `/usr/libexec/wwand/migrate` CLI and the LuCI *Migrate selected* button) |
 | `context_up` / `context_down` | `context` or `interface` | connect / disconnect (deferred reply with the IP config) |
-| `context_status` / `context_settings` | `context` or `interface` | state, per-family cid/pdh, IP settings; `sim` (`{ want, state, reason }`) on an interface with `option iccid` |
+| `context_status` / `context_settings` | `context` or `interface` | state, per-family cid/pdh, IP settings, `net_apn` — the APN the modem reports for the live session (QMI current settings TLV 0x14, the AccessString of a MBIMEx v3 Connect answer, field 2 of `+CGCONTRDP` on NCM; null when the modem reports none or the session is down). For an interface dialled without an APN it is the network's default APN/DNN, which under 5G SA nothing else shows: there is no EPS attach. Whether a network accepts a session without an APN at all is the network's; one that does not refuses the dial. `status` carries the same `net_apn` per interface and `wwandctl status` prints it as `apn`; `sim` (`{ want, state, reason }`) on an interface with `option iccid` |
 | `context_failed` | `context` or `interface`, `reason?` | an external connection monitor declaring this connection dead: drop the session, redial, and **count it against the recovery ladder**. See below |
 
 ### Connection monitoring (`context_failed`)

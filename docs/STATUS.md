@@ -11,6 +11,14 @@ state buried at the top invites reading a months-old entry as present tense.
 
 ## Open threads (2026-11-27) — where the next session picks up
 
+- **The network's APN for a session dialled without one (2026-12-31,
+  luci-app-wwand#19).** Under 5G SA there is no EPS attach, so the network's
+  default DNN showed nowhere. Interfaces now carry `net_apn`, the APN the modem
+  reports for the live session (QMI current settings, MBIMEx v3 Connect answer,
+  `+CGCONTRDP`). HW-read 2026-12-31: the J3455's FM350-GL (MBIMEx 3.0,
+  interface without an APN) reports the network's `apn.global-m2m.net`, the
+  RM500Q-GL (QMI, no APN) and the NR7101's RG502Q (QMI) their APNs. Not
+  measured: a T99W175 under 5G SA, the case the issue is about.
 - **Configured PLMN on a modem that never registers (2026-12-30).** After the
   J3455's cold start the FM350-GL (MBIM) stood in manual mode with no PLMN
   (`+COPS: 1,255,""`), was rejected by 262/02 (cause 112) and never
