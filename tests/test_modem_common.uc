@@ -2484,4 +2484,20 @@ eq(mc.resolve_diag_port({ config: {}, device: '/dev/cdc-wdm0' }, diag_fx(), null
 	eq(other.at_layers, null, 'preserve_serving: ...not onto another serving layer');
 }
 
+// modes_hold (ddimension/wwand#4): exact, except "all" against the modem's RATs
+{
+	let m4g = { config: { modes: 'all' }, info: { capabilities: { radio_ifs: [ 4, 5, 8 ] } } };
+	ok(mc.modes_hold(m4g, 0x7f, 0x3f), 'modes_hold: "all" on a 4G-only modem holding 0x3f is held');
+	ok(!mc.modes_hold({ ...m4g, info: { capabilities: { radio_ifs: [ 4, 5, 8, 10 ] } } }, 0x7f, 0x3f),
+		'modes_hold: ...one that reports NR5G and dropped it is not');
+	ok(!mc.modes_hold({ config: { modes: 'all' }, info: {} }, 0x7f, 0x3f), 'modes_hold: ...no RATs known: exact compare');
+	ok(mc.modes_hold({ config: { modes: 'all' }, info: { capabilities: { radio_ifs: [ 1, 2, 4, 5, 8, 9 ] } } }, 0x7f, 0x1c),
+		'modes_hold: ...the legacy RATs a generic firmware lists and keeps out (BM806U: 0x1c) are not required');
+	ok(!mc.modes_hold({ config: { modes: 'lte,nr5g' }, info: m4g.info }, 0x50, 0x10), 'modes_hold: a list is compared exactly');
+	ok(mc.modes_hold({ config: { modes: 'lte' } }, 0x10, 0x10), 'modes_hold: equal is held');
+	ok(mc.modes_hold({ config: { modes: 'all' }, info: { mbim_data_class: 0x20 } }, 0x5f, 0x10, 0x5f),
+		'modes_hold: an MBIM LTE-only modem holding lte for "all", in the MBIM scope');
+	ok(!mc.modes_hold(m4g, null, 0x3f), 'modes_hold: nothing configured is never "held"');
+}
+
 done('test_modem_common');

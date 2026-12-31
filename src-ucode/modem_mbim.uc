@@ -1481,13 +1481,18 @@ export function create(opts)
 		// there would read as "any" and undo these modes. Modes MBIM cannot
 		// express (td-scdma) make that set refuse instead of narrowing or
 		// widening them.
+		// "all" carries the td-scdma bit without asking for it by name: on
+		// the native path it is simply the classes MBIM has, not a mode MBIM
+		// cannot express (which would make a native selection refuse)
+		let all = (self.config?.modes == 'all');
+
 		self._modes_data_class = dc ? mask : null;
-		self._modes_not_native = !dc || !!(want & ~mbim_backend.MODES_MBIM);
+		self._modes_not_native = !dc || (!all && !!(want & ~mbim_backend.MODES_MBIM));
 
 		let via_mbim;
 
 		let via_nas = (nas) => nas.request('GET_SYSTEM_SELECTION_PREFERENCE', {}, (gerr, cur) => {
-			if (!gerr && cur?.mode_preference == want) {
+			if (!gerr && modem_common.modes_hold(self, want, cur?.mode_preference)) {
 				log('info', sprintf('network modes "%s" already set — skipping', self.config.modes));
 				return finish();
 			}
@@ -1509,7 +1514,7 @@ export function create(opts)
 			let held = (d) => mbim_backend.modes_from_data_class(d, caps, custom) & mbim_backend.MODES_MBIM;
 			let wanted = want & mbim_backend.MODES_MBIM;
 
-			if (want & nasmod.MODE_BITS['td-scdma'])
+			if ((want & nasmod.MODE_BITS['td-scdma']) && !all)
 				push(warnings, { check: 'mode_preference', severity: 'info',
 					message: sprintf('modes "%s": td-scdma has no MBIM data class and is not selected natively', self.config.modes),
 					expected: self.config.modes, actual: null });
@@ -1536,7 +1541,7 @@ export function create(opts)
 
 				let p = cur.preferred_data_classes;
 
-				if (held(p) == wanted) {
+				if (modem_common.modes_hold(self, wanted, held(p), mbim_backend.MODES_MBIM)) {
 					log('info', sprintf('network modes "%s" already set — skipping', self.config.modes));
 					return finish();
 				}
@@ -1559,7 +1564,7 @@ export function create(opts)
 
 					if (serr)
 						warn(sprintf('setting modes "%s" failed: %J', self.config.modes, serr), null);
-					else if (kept != null && held(kept) != wanted)
+					else if (kept != null && !modem_common.modes_hold(self, wanted, held(kept), mbim_backend.MODES_MBIM))
 						warn(sprintf('modem kept %s for modes "%s"', names(held(kept)), self.config.modes),
 							names(held(kept)));
 

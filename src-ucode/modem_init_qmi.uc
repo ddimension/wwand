@@ -937,7 +937,7 @@ export function install(self, o)
 		// configured manual selection is conservatively (re-)applied.
 		self.nas.request('GET_SYSTEM_SELECTION_PREFERENCE', {}, (gerr, cur) => {
 			if (!gerr && cur) {
-				if (args.mode_preference != null && cur.mode_preference == args.mode_preference) {
+				if (args.mode_preference != null && modem_common.modes_hold(self, args.mode_preference, cur.mode_preference)) {
 					log('info', sprintf('network modes "%s" already set — skipping', self.config.modes));
 					delete args.mode_preference;
 				}

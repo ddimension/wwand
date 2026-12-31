@@ -1964,6 +1964,51 @@ export function mode_rats(self)
 	return out;
 };
 
+// Does the modem's live mode mask `live` carry the configured mask `want`?
+// Exactly, except for `option modes 'all'`: that asks for every RAT the modem
+// HAS, and a modem stores only those — a 4G-only ZTE MF286D keeps 0x3f of the
+// 0x7f written, dropping NR5G (user report, 2026-12-30, evidence:
+// ddimension/wwand#4). There "held" means live covers the modem's reported
+// GSM/UMTS/LTE/NR5G. Not the legacy RATs: generic Qualcomm firmware lists
+// CDMA, EVDO and TD-SCDMA in its capabilities and keeps them out of the mask
+// (a BroadMobi BM806U-E1 reports radio ifs 1 2 4 5 8 9 and keeps 0x1c of 0x7f,
+// HW-observed 2026-12-31), so requiring them would rewrite "all" at every
+// start. On MBIM only the standard data classes count: what a CUSTOM class
+// stands for (TDS among them) has no class to read back. With no capabilities
+// known it falls back to the exact compare. Every read-before-write of the
+// modes and the validate pass go through this, or "all" is rewritten at every
+// start (a re-registration each time) and reported as a mismatch. `scope`
+// limits the compare to the bits a path can express (MBIM: no td-scdma).
+// Numbers in, bool out.
+export function modes_hold(self, want, live, scope)
+{
+	scope = scope ?? nasmod.MODE_ALL;
+
+	if (want == null || live == null)
+		return false;
+
+	live &= scope;
+
+	if (live == (want & scope))
+		return true;
+
+	if (self?.config?.modes != 'all')
+		return false;
+
+	let rats = (self.info?.mbim_data_class != null)
+		? ratmod.families_from_mbim(self.info.mbim_data_class, null)
+		: mode_rats(self);
+	let have = 0;
+
+	for (let r in (type(rats) == 'array' ? rats : []))
+		if (index([ 'gsm', 'umts', 'lte', 'nr5g' ], r) >= 0)
+			have |= nasmod.MODE_BITS[r];
+
+	have &= scope;
+
+	return have != 0 && (live & have) == have;
+};
+
 // is then rebuilt each call so newly-observed RATs fold in. Combined with a
 // model-string hint (RedCap/NTN). Stores self.caps = { rats, iot_modes, ntn }.
 // Defined before probe_iot_rat, which calls it (ucode does not hoist exports).

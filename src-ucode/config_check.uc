@@ -355,30 +355,9 @@ export function validate(self, log, cb)
 
 			let live = (d.mode_preference != null) ? (d.mode_preference & nasmod.MODE_ALL) : null;
 
-			// RAT/mode: modem must allow exactly the configured RAT set.
-			// "all" asks for every RAT the modem HAS, and a modem stores only
-			// those — a 4G-only ZTE MF286D keeps 0x3f of the 0x7f written,
-			// dropping NR5G (user report, 2026-12-30, evidence:
-			// ddimension/wwand#4). So for "all" the expected mask is the one
-			// of the RATs the modem reports (DMS capabilities / MBIM data
-			// class); a modem that drops one of THOSE is still flagged, and
-			// with no capabilities known there is nothing to compare with.
-			if (want != null && self.config.modes == 'all') {
-				let rats = modem_common.mode_rats(self);
-				want = null;
-
-				if (type(rats) == 'array') {
-					want = 0;
-					for (let r in rats)
-						want |= nasmod.MODE_BITS[(r == 'evdo') ? 'cdma' : r] ?? 0;
-					if (!want)
-						want = null;
-				}
-				if (want != null && live != null && (live & want) == want)
-					want = null;
-			}
-
-			if (want != null && live != null && live != (want & nasmod.MODE_ALL)) {
+			// RAT/mode: modem must allow exactly the configured RAT set
+			// ("all": the RATs it reports, modem_common.modes_hold)
+			if (want != null && live != null && !modem_common.modes_hold(self, want, live)) {
 				let extra = live & ~want & nasmod.MODE_ALL;
 				let missing = want & ~live & nasmod.MODE_ALL;
 

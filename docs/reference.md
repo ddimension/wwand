@@ -1500,8 +1500,13 @@ holds something else; every write is permanent:
 - **MBIM 1.0 without a passthrough:** the modes are reported as a
   `mode_preference` config warning, not applied.
 - A modem that keeps its own mask after the write is reported the same way,
-  with what it kept. Not for `modes 'all'`: it asks for every RAT the modem
-  has, and a modem stores only those (a 4G-only one keeps 0x3f of 0x7f).
+  with what it kept. `modes 'all'` asks for every RAT the modem has, and a
+  modem stores only those (a 4G-only one keeps 0x3f of 0x7f): it counts as set
+  when the modem holds the GSM/UMTS/LTE/NR5G it reports (DMS capabilities,
+  MBIM standard data classes; CDMA, EVDO and TD-SCDMA are left out, generic
+  firmware lists them and keeps them off), on QMI, over the MBIM passthrough and natively, so it is neither
+  rewritten at every start nor warned about. Natively it is the classes MBIM
+  has, td-scdma not being one of them.
 
 `nr5g` in `modes` allows 5G NR; **whether NSA, SA or both** is a separate
 modem option, **`nr5g_mode`** (`nsa` \| `sa` \| `both`, unset = the modem's

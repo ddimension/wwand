@@ -2943,6 +2943,15 @@ function run_modes(label, o) {
 	r = run_modes('held', { modes: 'lte,nr5g', pref: LTE_NR });
 	eq(r.sets, [], 'mbim modes: a modem already on them is not re-registered');
 
+	// "all" on a 4G-only modem (ddimension/wwand#4): it holds every class its
+	// caps name, so neither path re-registers it at each start
+	let lte_only = { caps: ext.DATA_CLASS_UMTS | ext.DATA_CLASS_LTE };
+	r = run_modes('all4g', { ...lte_only, modes: 'all', pref: ext.DATA_CLASS_UMTS | ext.DATA_CLASS_LTE });
+	eq([ r.sets, r.warnings ], [ [], [] ], 'mbim modes: "all" on a 4G-only modem holding its classes: no set, no warning');
+	r = run_modes('all4g_nas', { ...lte_only, modes: 'all',
+		nas: { mode_preference: nasmod.MODE_BITS.umts | nasmod.MODE_BITS.lte } });
+	eq(r.nas_sets, [], 'mbim modes: passthrough: "all" on a 4G-only modem holding its RATs: no NAS write');
+
 	// F0.1.0.0.9 caps ("5G" without 5G_NSA in the caps: CUSTOM = NSA)
 	let f01 = { caps: ext.DATA_CLASS_UMTS | ext.DATA_CLASS_HSDPA | ext.DATA_CLASS_HSUPA |
 		ext.DATA_CLASS_LTE | ext.DATA_CLASS_CUSTOM, custom: '5G' };
