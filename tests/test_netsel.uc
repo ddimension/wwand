@@ -18,6 +18,7 @@ import * as netsel_ops from 'wwand/netsel_ops.uc';
 import * as modem_common from 'wwand/modem_common.uc';
 import * as config_check from 'wwand/config_check.uc';
 import * as carrier_cfg from 'wwand/carrier_config.uc';
+import * as nasmod from 'wwand/codec/schema/nas.uc';
 
 uloop.init();
 
@@ -1507,6 +1508,15 @@ daemon.shutdown();
 			'deferred firmware: no reattach — it applies at the reset it asks for');
 	});
 })();
+
+// td-scdma left out of the order counts only when the config names it (#4)
+{
+	let d = { acquisition_order: [ 8, 5, 4 ], mode_preference: nasmod.MODE_BITS.lte | nasmod.MODE_BITS['td-scdma'] };
+	eq(config_check.rat_order_warnings({}, d, null, false), [],
+		'rat_order: td-scdma in a default mask, not in the order: no warning');
+	eq(map(config_check.rat_order_warnings({ modes: 'lte,td-scdma' }, d, null, false), (w) => w.expected), [ 'td-scdma' ],
+		'rat_order: ...asked for in modes and left out: warned');
+}
 
 // --- the MBIM init's RAT order (config_check.sync_rat_order, #75) -----------
 // MBIM has no validate pass and no NAS of its own: the order goes through the

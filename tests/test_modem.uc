@@ -1383,6 +1383,45 @@ scenario('validate-match', {
 		eq(length(modem.config_warnings), 0, 'validate: no warnings when modem matches');
 	});
 
+// a 4G-only modem told "all" stores the RATs it has (the ZTE MF286D keeps 0x3f
+// of 0x7f, ddimension/wwand#4) and leaves td-scdma, which it has no radio for,
+// out of its order: neither is a warning
+scenario('validate-all-4g', {
+	handlers: base_handlers({
+		GET_MODEL: { model: 'RG650E-EU' },   // no static quirk notes
+		SET_SYSTEM_SELECTION_PREFERENCE: {},
+		GET_SYSTEM_SELECTION_PREFERENCE: {
+			mode_preference: 0x3f,
+			network_selection: 0,
+			acquisition_order: [ 8, 5, 4, 1, 2 ],
+		},
+	}),
+	config: { modes: 'all' },
+}, 'registered',
+	(modem, mock, events) => {
+		eq(map(modem.config_warnings, (w) => w.check), [], 'validate: "all" on a 4G-only modem, td-scdma not in its order: no warning');
+	});
+
+// ...but "all" on a modem whose capabilities name NR5G, keeping only 0x3f, is
+// a modem that dropped a RAT it has: still flagged
+scenario('validate-all-dropped', {
+	handlers: base_handlers({
+		GET_MODEL: { model: 'RG650E-EU' },
+		GET_CAPABILITIES: { capabilities: { max_tx_rate: 0, max_rx_rate: 0, data_service_cap: 1, sim_cap: 2, radio_ifs: [ 4, 5, 8, 10 ] } },
+		SET_SYSTEM_SELECTION_PREFERENCE: {},
+		GET_SYSTEM_SELECTION_PREFERENCE: {
+			mode_preference: 0x3f,
+			network_selection: 0,
+			acquisition_order: [ 10, 8, 5, 4 ],
+		},
+	}),
+	config: { modes: 'all' },
+}, 'registered',
+	(modem, mock, events) => {
+		let mp = filter(modem.config_warnings, (w) => w.check == 'mode_preference');
+		eq(length(mp), 1, 'validate: "all", the modem reports NR5G and keeps 0x3f: flagged');
+	});
+
 // --- 6d: the RAT acquisition order (ddimension/wwand#75) ---------------------
 // A configured order is written beside the mode mask when the modem holds a
 // different one, and the validate pass then finds it in place.

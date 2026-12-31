@@ -1500,7 +1500,8 @@ holds something else; every write is permanent:
 - **MBIM 1.0 without a passthrough:** the modes are reported as a
   `mode_preference` config warning, not applied.
 - A modem that keeps its own mask after the write is reported the same way,
-  with what it kept.
+  with what it kept. Not for `modes 'all'`: it asks for every RAT the modem
+  has, and a modem stores only those (a 4G-only one keeps 0x3f of 0x7f).
 
 `nr5g` in `modes` allows 5G NR; **whether NSA, SA or both** is a separate
 modem option, **`nr5g_mode`** (`nsa` \| `sa` \| `both`, unset = the modem's
@@ -1538,7 +1539,9 @@ says which it searches, and in what order. They are two NV settings, and a
 modem can allow NR5G while its order lists only `lte, umts` — it then may never
 search for 5G SA (a T99W175, ddimension/wwand#75). wwand reports that gap as a
 `rat_order` config warning (Status page, `wwandctl status`), on QMI and MBIM
-alike.
+alike. `td-scdma` is part of that check only when `modes` names it: its bit is
+in the legacy default mask of firmwares that have no TD-SCDMA radio and keep it
+out of their own order (a ZTE MF286D: mask 0x3f, order lte,umts,gsm,cdma1x,evdo).
 
 - **Live:** LuCI Modem Tools → *RAT priority* (tick what is searched, order
   with ↑/↓), or `ubus call wwand modem_set_settings '{"modem":"m0","settings":{"rat_order":["nr5g","lte"]}}'`.

@@ -57,10 +57,19 @@ export function rat_order_warnings(config, d, rats, fixed)
 	let live = d.mode_preference;
 	let left_out = [];
 
+	// td-scdma counts only when the config names it. Its mode bit is part of
+	// the legacy default mask (0x3f) on firmwares with no TD-SCDMA radio at
+	// all, and those leave it out of their own order: a ZTE MF286D reports
+	// mask 0x3f with the order lte,umts,gsm,cdma1x,evdo (user report,
+	// 2026-12-30, evidence: ddimension/wwand#4). A warning there asks for a
+	// rat_order that can only add a radio the modem does not have.
+	let named = split(config?.modes ?? '', /[ ,]+/);
+
 	if (live != null)
 		for (let name in [ 'gsm', 'umts', 'lte', 'td-scdma', 'nr5g' ])
 			if ((live & nasmod.MODE_BITS[name]) && index(ao, nasmod.RAT_ORDER_IDS[name]) < 0 &&
-			    (type(rats) != 'array' || index(rats, name) >= 0))
+			    (type(rats) != 'array' || index(rats, name) >= 0) &&
+			    (name != 'td-scdma' || index(named, 'td-scdma') >= 0))
 				push(left_out, name);
 
 	if (length(left_out)) {
@@ -346,7 +355,29 @@ export function validate(self, log, cb)
 
 			let live = (d.mode_preference != null) ? (d.mode_preference & nasmod.MODE_ALL) : null;
 
-			// RAT/mode: modem must allow exactly the configured RAT set
+			// RAT/mode: modem must allow exactly the configured RAT set.
+			// "all" asks for every RAT the modem HAS, and a modem stores only
+			// those — a 4G-only ZTE MF286D keeps 0x3f of the 0x7f written,
+			// dropping NR5G (user report, 2026-12-30, evidence:
+			// ddimension/wwand#4). So for "all" the expected mask is the one
+			// of the RATs the modem reports (DMS capabilities / MBIM data
+			// class); a modem that drops one of THOSE is still flagged, and
+			// with no capabilities known there is nothing to compare with.
+			if (want != null && self.config.modes == 'all') {
+				let rats = modem_common.mode_rats(self);
+				want = null;
+
+				if (type(rats) == 'array') {
+					want = 0;
+					for (let r in rats)
+						want |= nasmod.MODE_BITS[(r == 'evdo') ? 'cdma' : r] ?? 0;
+					if (!want)
+						want = null;
+				}
+				if (want != null && live != null && (live & want) == want)
+					want = null;
+			}
+
 			if (want != null && live != null && live != (want & nasmod.MODE_ALL)) {
 				let extra = live & ~want & nasmod.MODE_ALL;
 				let missing = want & ~live & nasmod.MODE_ALL;
