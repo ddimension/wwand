@@ -104,6 +104,8 @@ row. That is the whole maintenance rule.
 | What would a repower do on THIS box for THIS modem? | `hwops.uc repower_plan` — the same precedence the action takes, so asking equals doing minus the doing. |
 | Why is an LED on, blinking or off, and which generation does a `tech` panel show? | `board.uc create` (`self.leds`: every entry of the profile's `leds` plans through its `LED_STYLES` style, one merged write per changed LED); the state comes from the daemon tick (`daemon.uc create`, `led_state`), the generation from `board.uc generation` (rat_fine, then NAS radio interfaces, then the RAT text). |
 | Which GPIOs and LEDs does this board have? | `board.uc` `load_profile`: a board file `<model id>.json` in `BOARD_DIRS` (`/etc/wwand/boards.d` wins over `/usr/share/wwand/boards.d`), else the built-in profile table; `status` `board.profile_source` says which. |
+| Who starts or restarts wwand after a package upgrade, and why not right away? | `files/wwand-upgrade-restart` (called from every wwand package's post-install): one restart after the package manager is done. A wwand stopped before the upgrade is started there too (`--start`), because `files/wwand.init` `start_service` hands it the start that OpenWrt's default_postinst issues in the middle of the transaction (ddimension/wwand#114). |
+| Why did procd SIGKILL the daemon right after a start ("not stopped on SIGTERM")? | uloop's own handler loses a SIGTERM that arrives before `uloop.run()`; `main.uc run_daemon` therefore takes SIGTERM/SIGINT through `uloop.signal` (ddimension/wwand#114). A later one is the plugins' wind-down (up to 8 s) or a blocked send (gotchas.md, QRTR). |
 
 ## SIM, slots and eSIM
 

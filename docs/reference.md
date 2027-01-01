@@ -3503,7 +3503,11 @@ core knowing them by name (`plugins.uc`). A plugin is a plain script at
   ONCE, after the package manager has finished — a restart in the middle of an
   `apk upgrade` ran the new core with the old plugin and logged the old version
   (apk writes its database last; ddimension/wwand-rsim#4, 2026-12-24). The base
-  and backend packages call it too; a stopped wwand stays stopped.
+  and backend packages call it too. A wwand that was stopped before the
+  upgrade is started once the transaction is over, not in the middle of it:
+  OpenWrt's default_postinst starts it right after the base package, and the
+  init script hands that start to `upgrade-restart --start`
+  (ddimension/wwand#114).
 - **Options:** The `wwand_modem` options it lists reach it raw as `ext`. They
   are not reported as unknown, and changing them does not restart the modem.
 - **deps:** `modem_of`, `connection_token` (changes with every new data

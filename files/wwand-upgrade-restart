@@ -20,10 +20,23 @@
 # package manager runs any more; only the waiter holding the newest token
 # restarts. A wwand that is not running (stopped on purpose, an image build)
 # is left alone.
+#
+# `--start` is the init script's call, not a package's: OpenWrt's
+# default_postinst runs `/etc/init.d/wwand start` after every upgrade of the
+# base package (functions.sh default_postinst, base-files 2026-10-24), also
+# when wwand was stopped — and that start comes in the middle of the
+# transaction, a new core over old backends. On a BG96 that daemon died at
+# every respawn with "left-hand side is not a function" until the transaction
+# was over (reproduced on an LTE3301-M209, 1.9.0 -> 1.10.0_pre83,
+# 2027-01-01; evidence: ddimension/wwand#114). The init script hands that
+# start to us instead, and the waiter starts wwand once apk is done.
 
 [ -n "${IPKG_INSTROOT}" ] && exit 0
 [ -x /etc/init.d/wwand ] || exit 0
-/etc/init.d/wwand running >/dev/null 2>&1 || exit 0
+
+mode=restart
+[ "$1" = "--start" ] && mode=start
+[ "$mode" = start ] || /etc/init.d/wwand running >/dev/null 2>&1 || exit 0
 
 mark=/var/run/wwand.upgrade-restart
 token="$$.$(cut -d' ' -f1 /proc/uptime)"
@@ -50,11 +63,20 @@ echo "$token" > "$mark" || exit 0
 	# between this read and the removal, and that call would then do nothing.
 	[ "$(cat "$mark" 2>/dev/null)" = "$token" ] || exit 0
 
-	# stopped while we waited (by hand, or a package's own stop): stays so
-	/etc/init.d/wwand running >/dev/null 2>&1 || exit 0
+	# The post-upgrade script exported PKG_UPGRADE=1 and we inherited it; left
+	# set, the init script would hand this start or restart back to us
+	# (start_service defers on it) and wwand would never come up.
+	unset PKG_UPGRADE
 
-	logger -t wwand -p daemon.notice "packages changed: restarting wwand once the upgrade is done"
-	/etc/init.d/wwand restart
+	if /etc/init.d/wwand running >/dev/null 2>&1; then
+		logger -t wwand -p daemon.notice "packages changed: restarting wwand once the upgrade is done"
+		/etc/init.d/wwand restart
+	elif [ "$mode" = start ]; then
+		logger -t wwand -p daemon.notice "packages changed: starting wwand now that the upgrade is done"
+		/etc/init.d/wwand start
+	fi
+	# a restart-mode call that finds wwand stopped while it waited (by hand,
+	# or a package's own stop) leaves it so
 ) </dev/null >/dev/null 2>&1 &
 
 exit 0

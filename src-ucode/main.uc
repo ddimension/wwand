@@ -214,6 +214,22 @@ function run_daemon()
 	// a leak of ~20 kB per minute.
 	uloop.init();
 
+	// SIGTERM and SIGINT through uloop.signal, not uloop's own handler. That
+	// handler (installed by uloop_init) only sets uloop_cancelled, and
+	// uloop_run_timeout CLEARS the flag on entry (libubox uloop.c:731,
+	// 2026.07.08) — so a SIGTERM during the start-up below, before
+	// uloop.run(), was forgotten, and procd had to SIGKILL the daemon after
+	// term_timeout (reproduced on an LTE3301-M209 with a stop 1 s after the
+	// start, 2027-01-01; evidence: ddimension/wwand#114). A uloop.signal
+	// writes the signal into the waker pipe, where it waits for the loop.
+	// ucode builds it only against a libubox with uloop_signal_add (ucode
+	// CMakeLists.txt HAVE_ULOOP_SIGNAL, 2026.10.18); without it the old
+	// behaviour stays, window included.
+	let on_term = () => uloop.end();
+	let term_signals = uloop.signal
+		? [ uloop.signal('SIGTERM', on_term), uloop.signal('SIGINT', on_term) ]
+		: null;
+
 	let gc_tick;
 	gc_tick = () => {
 		gc();

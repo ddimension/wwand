@@ -95,7 +95,23 @@ wwand_modules_loadable() {
 }
 
 start_service() {
-	# refuse rather than respawn-loop on an unreadable ucode tree
+	# A package upgrade that finds wwand stopped: OpenWrt's default_postinst
+	# starts it right here, in the middle of the transaction (PKG_UPGRADE=1 is
+	# exported by every post-upgrade script), and the daemon would run the new
+	# core over the old backends — on a BG96 it died at every respawn until
+	# apk was done (ddimension/wwand#114). Hand the start to upgrade-restart,
+	# which waits for the package manager. A RUNNING wwand is not touched: for
+	# it this start only re-registers an unchanged instance, and the restart
+	# after the transaction comes from upgrade-restart as before.
+	if [ "$PKG_UPGRADE" = 1 ] && [ -x /usr/libexec/wwand/upgrade-restart ] &&
+			! procd_running wwand; then
+		/usr/libexec/wwand/upgrade-restart --start
+		return 0
+	fi
+
+	# refuse rather than respawn-loop on an unreadable ucode tree — after the
+	# deferral above: in the middle of a transaction the tree may be half
+	# replaced, and a refusal there would leave wwand stopped for good
 	wwand_modules_loadable || return 1
 
 	procd_open_instance
