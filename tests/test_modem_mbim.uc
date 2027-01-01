@@ -2874,7 +2874,23 @@ function run_modes(label, o) {
 	let mock = mbim_mockhub.create({ schemas: [ bc, ext ], handlers: h,
 		mbimex_version: o.v1 ? 0 : 0x0300 });
 	let seen = null;
-	let m = modem_mbim.create({
+
+	// Ends the run once the checks have their data: at `registered` (and the
+	// native selection's answer, when asked for), not after a fixed time. A
+	// fixed 400 ms failed about one run in six on a loaded host, with `seen`
+	// still null and every check of the block red. The 5 s cap only ends a
+	// run that never registers.
+	let done = false;
+	let m;
+	let finish = () => {
+		if (done)
+			return;
+
+		done = true;
+		m.stop();
+		uloop.timer(20, () => uloop.end());
+	};
+	m = modem_mbim.create({
 		id: 'm_modes_' + label, device: '/dev/mock_modes_' + label,
 		config: { apn: 'internet', modes: o.modes },
 		timing: { settle: 1, reg_timeout: 500, backoff_min: 1, backoff_max: 5, at_drain: 1 },
@@ -2895,7 +2911,9 @@ function run_modes(label, o) {
 				};
 
 				if (o.netsel)
-					mm.native_register(null, (e) => { seen.netsel = e; });
+					mm.native_register(null, (e) => { seen.netsel = e; uloop.timer(20, finish); });
+				else
+					uloop.timer(20, finish);
 			},
 		},
 	});
@@ -2919,7 +2937,7 @@ function run_modes(label, o) {
 		});
 
 	m.start();
-	uloop.timer(400, () => { m.stop(); uloop.timer(20, () => uloop.end()); });
+	uloop.timer(5000, finish);
 	uloop.run();
 
 	if (seen)
