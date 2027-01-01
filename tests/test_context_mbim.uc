@@ -282,7 +282,16 @@ let scenario_zero_counters = {
 		env.ctx.up((err) => {
 			eq(err, null, 'zero counters: context connected');
 
-			uloop.timer(90, () => {
+			// At least 90 ms of rising rx, then until the context has sampled
+			// the netdev (bounded): a fixed 90 ms window failed on a loaded
+			// runner before the first stats poll had landed.
+			let waited1 = 0;
+			let poll1;
+			poll1 = uloop.interval(10, () => {
+				waited1 += 10;
+				if (waited1 < 90 || (!(env.ctx.stats?.rx_packets > 1) && waited1 < 3000))
+					return;
+				poll1.cancel();
 				tick.cancel();
 				ok(!any_event(env.cevents, 'zero_rx'), 'zero counters: rising netdev rx keeps the watchdog quiet');
 				eq(env.ctx.stats?.source, 'netdev', 'zero counters: stats come from the netdev');
@@ -292,7 +301,16 @@ let scenario_zero_counters = {
 				// -> a real stall trips
 				let tx = 7;
 				tick = uloop.interval(4, () => net_write('wwtest0', rx, ++tx));
-				uloop.timer(120, () => {
+				// Wait for the event, bounded, rather than for a fixed window:
+				// the watchdog needs zero_rx_ms of stalled samples, and a busy
+				// CI runner stretches 30 ms of timers well past 120 ms.
+				let waited = 0;
+				let poll;
+				poll = uloop.interval(10, () => {
+					waited += 10;
+					if (!any_event(env.cevents, 'zero_rx') && waited < 3000)
+						return;
+					poll.cancel();
 					tick.cancel();
 					ok(any_event(env.cevents, 'zero_rx'), 'zero counters: a netdev whose rx froze while it sends still trips zero-rx');
 					system(sprintf("rm -rf '%s'", NET_ROOT));
