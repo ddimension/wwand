@@ -15,6 +15,7 @@
 'use strict';
 
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 import * as sim from 'wwand.sim';
 import * as backend from 'wwand.backend';
 import * as qmi_backend from 'wwand.qmi_backend';
@@ -105,7 +106,7 @@ export function install(self, o)
 		self.ctl.request('SYNC', {}, (err) => {
 			if (err) {
 				if (tries < SYNC_TRIES) {
-					tm.retry = uloop.timer(self.timing.sync_retry,
+					tm.retry = timer_once(self.timing.sync_retry,
 						() => step_sync(tries + 1));
 					return;
 				}
@@ -339,7 +340,7 @@ export function install(self, o)
 		// and then destroys the clients, which delivers `cancelled` to the AT
 		// command in flight — so this callback can arrive AFTER the modem is
 		// gone, and next() would drive the init chain over a dead instance.
-		// Same trap as modem.uc:197.
+		// Same trap as modem.uc:198.
 		let resume = (why) => {
 			if (resumed || self._gen != gen)
 				return;
@@ -355,7 +356,7 @@ export function install(self, o)
 				why, join('; ', reasons)));
 
 			// Deliberately NOT cleared on a later init pass. The object is
-			// created once per device attach (daemon.uc:4045), so a modem that
+			// created once per device attach (daemon.uc:4046), so a modem that
 			// really did reset comes back as a NEW instance with no debt — and
 			// a re-init of THIS instance means it did not, so the debt still
 			// holds. Deduplicated because a re-init re-derives the same reason
@@ -376,7 +377,7 @@ export function install(self, o)
 		// answers OK and stays put leaves init parked in INIT_SERVICES with
 		// nothing pending, and because fail() never ran the recovery ladder
 		// never engages either.
-		tm.init_reset = uloop.timer(self.timing.init_reset ?? 30000,
+		tm.init_reset = timer_once(self.timing.init_reset ?? 30000,
 			() => resume('was acknowledged but the modem stayed on the bus'));
 
 		if (self.at)
@@ -438,7 +439,7 @@ export function install(self, o)
 						log('warn', sprintf('radio stays off at init: low power refused (%J) — continuing held; its interfaces are refused until the hold ends',
 							err));
 
-					tm.settle = uloop.timer(self.timing.settle, step_simslot);
+					tm.settle = timer_once(self.timing.settle, step_simslot);
 				});
 			}
 
@@ -546,7 +547,7 @@ export function install(self, o)
 					           : 'and nothing here can cut its power', retry / 1000));
 			}
 
-			tm.retry = uloop.timer(retry, () => {
+			tm.retry = timer_once(retry, () => {
 				tm.retry = null;
 
 				if (self._gen == gen)
@@ -567,7 +568,7 @@ export function install(self, o)
 			// cancels this timer. Still here: read the mode before calling it
 			// stuck — a modem that came back online without re-enumerating
 			// simply continues.
-			tm.init_reset = uloop.timer(self.timing.init_reset ?? 30000, () => {
+			tm.init_reset = timer_once(self.timing.init_reset ?? 30000, () => {
 				tm.init_reset = null;
 
 				self.dms.request('GET_OPERATING_MODE', {}, (gerr, d) => {
@@ -619,7 +620,7 @@ export function install(self, o)
 	// online or the FCC variants are used up — the wake of a radio held at
 	// init passes its own (fcc_verify below).
 	verify_online = (fcc_idx, then) => {
-		then ??= () => tm.settle = uloop.timer(self.timing.settle, step_simslot);
+		then ??= () => tm.settle = timer_once(self.timing.settle, step_simslot);
 
 		self.dms.request('GET_OPERATING_MODE', {}, (err, d) => {
 			let mode = err ? null : d?.mode;
@@ -704,7 +705,7 @@ export function install(self, o)
 				// slot changed -> a different eUICC may be present (the CA backend
 				// is a modem capability, not card-bound, so it is not reset here)
 				backend.reset(self, '_esim_be', '_apdu_be');
-				tm.settle = uloop.timer(self.timing.sim_settle, step_sim);
+				tm.settle = timer_once(self.timing.sim_settle, step_sim);
 			});
 		});
 	};
@@ -1044,9 +1045,9 @@ export function install(self, o)
 
 			log('notice', 'attach profile changed, cycling radio to re-attach');
 			self._opmode_set('low_power', () => {
-				tm.settle = uloop.timer(self.timing.settle, () => {
+				tm.settle = timer_once(self.timing.settle, () => {
 					self._opmode_set('online', () => {
-						tm.settle = uloop.timer(self.timing.settle, step_register);
+						tm.settle = timer_once(self.timing.settle, step_register);
 					});
 				});
 			});
@@ -1086,7 +1087,7 @@ export function install(self, o)
 			// (an attach reject e.g. #33 shows up almost immediately once the modem
 			// camps) instead of only at the full 240s timeout. Parked in tm so
 			// teardown cancels it.
-			tm.probe = uloop.timer(self.timing.regdetail_probe ?? 12000, () => {
+			tm.probe = timer_once(self.timing.regdetail_probe ?? 12000, () => {
 				tm.probe = null;
 
 				if (self.state != 'REGISTERING')
@@ -1118,7 +1119,7 @@ export function install(self, o)
 				// too: a registration is not wanted, and the ladder's cycles
 				// end online.
 				if (self.lowpower_parked || self._plugin_held) {
-					tm.reg = uloop.timer(self.timing.reg_timeout, reg_timeout);
+					tm.reg = timer_once(self.timing.reg_timeout, reg_timeout);
 					return;
 				}
 
@@ -1134,7 +1135,7 @@ export function install(self, o)
 				});
 			};
 
-			tm.reg = uloop.timer(self.timing.reg_timeout, reg_timeout);
+			tm.reg = timer_once(self.timing.reg_timeout, reg_timeout);
 
 			self.nas.request('GET_SERVING_SYSTEM', {}, (e2, d2) => {
 				if (!e2)

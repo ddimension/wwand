@@ -39,6 +39,7 @@
 'use strict';
 
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 import * as nmea from 'wwand.nmea';
 import * as locmod from 'wwand.codec.schema.loc';
 
@@ -277,7 +278,7 @@ function create(o) {
 		uhandle = null;
 		handle = null;
 
-		uloop.timer(0, () => {
+		timer_once(0, () => {
 			if (uh) uh.delete();
 			if (h) h.close();
 		});

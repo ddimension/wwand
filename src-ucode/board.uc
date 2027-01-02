@@ -18,6 +18,7 @@
 
 import * as fs from 'fs';
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 import * as ratmod from 'wwand.codec.schema.rat';
 
 const GPIO_DIR = '/sys/class/gpio';
@@ -1004,7 +1005,7 @@ export function create(opts)
 		if (!gpio_set(profile.power_gpio, power_off == '1'))
 			return false;
 
-		uloop.timer(off, () => {
+		timer_once(off, () => {
 			// A failure HERE is the dangerous one: the modem is off and stays
 			// off. Nothing here can fix it, but it must be in the log, or the
 			// box looks like a dead modem instead of a board we switched off.
@@ -1083,7 +1084,7 @@ export function create(opts)
 		if (!gpio_set(g, run ? 0 : 1))
 			return false;
 
-		pulse_timer = uloop.timer(hold, () => {
+		pulse_timer = timer_once(hold, () => {
 			pulse_timer = null;
 
 			// a release that fails leaves the modem held in reset — it cannot be
@@ -1147,7 +1148,7 @@ export function create(opts)
 
 			set_led(fx, st.names[next], 255);
 			st.at = next;
-			st.timer = uloop.timer(sweep_ms, step);
+			st.timer = timer_once(sweep_ms, step);
 		};
 
 		step();

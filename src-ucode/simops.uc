@@ -8,6 +8,7 @@
 'use strict';
 
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 import * as sim from 'wwand.sim';
 import * as sms from 'wwand.sms';
 import * as ussd from 'wwand.ussd';
@@ -29,7 +30,7 @@ export function install(self, o)
 	// module's only timer is armed after a slot switch, long after the suite's
 	// uloop has stopped (tests/test_sim.uc runs it at :1814 and the simops
 	// block sits below that), so a real uloop.timer there is unobservable.
-	let defer = o.defer ?? ((ms, fn) => uloop.timer(ms, fn));
+	let defer = o.defer ?? ((ms, fn) => timer_once(ms, fn));
 
 	// physical SIM slots: list (status page) and switch (guarded; the modem
 	// re-initializes the SIM stack after a switch, recovery handles the rest)
@@ -143,7 +144,7 @@ export function install(self, o)
 		// AND THE MATCHED PER-SIM OVERRIDE, which is the one that can do
 		// damage rather than merely mislead. `active_sim` is the wwand_sim
 		// entry resolved for the card that just left, and effective_pincode
-		// prefers its `pincode` over the modem's own (sim.uc:58-71) — so
+		// prefers its `pincode` over the modem's own (sim.uc:59-72) — so
 		// the unlock scheduled below would have offered the OLD card's PIN
 		// to the new one and spent one of three attempts on it. Its APN and
 		// credentials would have applied too, until a reapply replaced it.

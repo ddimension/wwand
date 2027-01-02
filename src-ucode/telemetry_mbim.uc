@@ -22,6 +22,7 @@
 'use strict';
 
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 import * as tlv from 'wwand.codec.tlv';
 import * as backend from 'wwand.backend';
 import * as qmi_backend from 'wwand.qmi_backend';
@@ -453,12 +454,12 @@ export function install(self, o)
 
 						log_telemetry();
 						emit_telemetry();
-						telemetry_timer = uloop.timer(interval, tick);
+						telemetry_timer = timer_once(interval, tick);
 					}))))))));
 			});
 		};
 
-		telemetry_timer = uloop.timer(min(interval, 5000), tick);
+		telemetry_timer = timer_once(min(interval, 5000), tick);
 	};
 
 	return {

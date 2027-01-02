@@ -17,6 +17,7 @@
 'use strict';
 
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 import * as fs from 'fs';
 import * as libubus from 'ubus';
 import * as libuci from 'uci';
@@ -156,7 +157,7 @@ function probe(dev, nosync)
 			if (err) {
 				if (tries < 10) {
 					warn(sprintf("CTL SYNC failed (%s), retry %d/10\n", err.error, tries + 1));
-					uloop.timer(1000, () => step_sync(tries + 1));
+					timer_once(1000, () => step_sync(tries + 1));
 					return;
 				}
 
@@ -233,9 +234,9 @@ function run_daemon()
 	let gc_tick;
 	gc_tick = () => {
 		gc();
-		uloop.timer(60000, gc_tick);
+		timer_once(60000, gc_tick);
 	};
-	uloop.timer(60000, gc_tick);
+	timer_once(60000, gc_tick);
 
 	// recovery counters live here (tmpfs, cleared by the reboot rung)
 	fs.mkdir('/tmp/wwand');
@@ -517,9 +518,9 @@ function run_daemon()
 			if (--left <= 0 || !daemon.plugins_busy())
 				return uloop.end();
 
-			uloop.timer(100, wait);
+			timer_once(100, wait);
 		};
-		uloop.timer(100, wait);
+		timer_once(100, wait);
 		uloop.run();
 	}
 

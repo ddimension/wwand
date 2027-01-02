@@ -493,6 +493,22 @@ timer ran clean (2026-12-29). The NR7101 on ucode 2026.07.09 had run a day with
 `gc('start', 0)` without a fault, so a test on one box proves nothing here.
 Collect from a timer, where the event loop calls in with nothing on the stack.
 
+### A one-shot `uloop.timer()` is freed once it fired
+**Not before ucode 115d308a** ("uloop: release timers and handles once they are
+finished", 2026-10-10). Every uloop timer holds a reference to itself while it
+is registered, and until that commit only `cancel()` and `delete()` dropped it:
+a timer that fired stayed allocated for good, with its callback closure and
+everything that closure captured. `gc()` does not help, it is not a cycle.
+ucode 2026.07.09, the openwrt-25.12 interpreter, lacks the fix. 20000 one-shot
+timers took a test process from 1064 to 3360 kB there, and stayed flat at
+1136 kB on 2026.12.13 and at 1108 -> 1148 kB on 2026.07.09 when the callback
+cancelled its own timer (LTE3301-PLUS and LTE3301-M209, 2027-01-02). The daemon
+grew 1-3 MB a day on every 25.12 box (ddimension/wwand#111).
+Use `once()` from `wwand.timer`, which cancels the timer as it fires. A timer
+that its own code rearms with `set()` is one reused object and stays on
+`uloop.timer()`, marked `// rearmed:` on its line.
+`tools/check-ucode-pitfalls.py` fails on an unmarked one.
+
 ### A string decoder that passes every test you have is a correct decoder
 **Only for the inputs you tried, and ASCII is the trap.** `codec/mbim.uc`'s
 `utf16le_decode` did `chr(c & 0xff)`, discarding the high byte of every UTF-16
@@ -820,7 +836,7 @@ status page drew signal only from `lte.rsrp` / `nr5g.rsrp` and otherwise printed
 at once (sponsor box, 2026-09-10).
 
 The generic `rssi` is the common floor and for some modems it is all there is:
-the FM350-GL on NCM, the EG06 on native MBIM (`telemetry_mbim.uc:63`) and any
+the FM350-GL on NCM, the EG06 on native MBIM (`telemetry_mbim.uc:64`) and any
 QMI modem camped on 2G/3G report it alone. Two of the three modems on that one
 box hit the dead end, on two different backends. Registration is what the
 registration block says (`fmt.regShort`); the absence of a measurement is not

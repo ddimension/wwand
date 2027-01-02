@@ -24,6 +24,7 @@
 'use strict';
 
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 import * as context_common from 'wwand.context_common';
 import * as ncm from 'wwand.modem_ncm';
 import * as netlink from 'wwand.netlink';
@@ -295,7 +296,7 @@ export function create(opts)
 			return;
 
 		fx.write(path, '1');
-		uloop.timer(1000, () => {
+		timer_once(1000, () => {
 			// restore unconditionally: a teardown within the 1s window must
 			// not leave v6 disabled on the netdev (the write is idempotent)
 			fx.write(path, '0');
@@ -305,7 +306,7 @@ export function create(opts)
 	start_stats = () => {
 		rx_watch.reset();
 		self.connected_since = context_common.mono();
-		stats_timer = uloop.timer(0, sample_stats);   // first sample immediately
+		stats_timer = uloop.timer(0, sample_stats);   // rearmed: sample_stats set()s it; first sample immediately
 		nudge_rs();
 	};
 
@@ -396,7 +397,7 @@ export function create(opts)
 		// side uses for a client it re-allocates (modem.uc: `self.uim != uim`).
 		let eng = self.modem.at;
 
-		ip_config_retry_timer = uloop.timer(opts.timing?.ip_config_retry ?? IP_CONFIG_RETRY_MS, () => {
+		ip_config_retry_timer = timer_once(opts.timing?.ip_config_retry ?? IP_CONFIG_RETRY_MS, () => {
 			ip_config_retry_timer = null;
 
 			// no longer activating: the context moved on and whoever asked has
@@ -1027,7 +1028,7 @@ export function create(opts)
 			}
 
 			if (self.state == 'CONNECTED' && self.modem?.dial?.status && !session_confirm_timer)
-				session_confirm_timer = uloop.timer(session_confirm_ms, confirm_session_gone);
+				session_confirm_timer = timer_once(session_confirm_ms, confirm_session_gone);
 
 			break;
 

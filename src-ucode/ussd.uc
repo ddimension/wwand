@@ -25,6 +25,7 @@
 'use strict';
 
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 import * as sms_pdu from 'wwand.sms_pdu';
 import * as hexmod from 'wwand.codec.hex';
 
@@ -223,7 +224,7 @@ function after_ack(modem, req, via)
 		return reply(modem, req, req.note.text, req.note.req, via);
 
 	req.waiting = true;
-	req.timer = uloop.timer(REPLY_TIMEOUT_MS, () => complete(modem, req, { error: 'timeout' }, null));
+	req.timer = timer_once(REPLY_TIMEOUT_MS, () => complete(modem, req, { error: 'timeout' }, null));
 }
 
 // --- QMI Voice ---------------------------------------------------------------
@@ -303,7 +304,7 @@ function qmi_send(modem, voice, req, text, answering)
 
 		// the request stays open through the settle: the indication that goes
 		// with the answer, before it or during this, lands on req.note
-		uloop.timer(QMI_SETTLE_MS, () =>
+		timer_once(QMI_SETTLE_MS, () =>
 			reply(modem, req, text ?? req.note?.text, req.note?.req ?? false, 'qmi'));
 	}, { timeout: REPLY_TIMEOUT_MS, no_recovery: true });
 }

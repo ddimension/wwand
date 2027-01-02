@@ -24,6 +24,7 @@
 'use strict';
 
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 import * as siminventory from 'wwand.siminventory';
 import * as context_common from 'wwand.context_common';
 
@@ -95,7 +96,7 @@ export function install(self, o)
 
 				// the same interface, still wanted — a reload in between may
 				// have put a different one under this name
-				uloop.timer(0, () => {
+				timer_once(0, () => {
 					if (self.contexts[name] === mine && mine.wanted)
 						retry_activate(name);
 				});
@@ -124,7 +125,7 @@ export function install(self, o)
 
 			push(entry.pending_up, guarded);
 
-			guard_timer = uloop.timer(UP_GUARD_MS, () => {
+			guard_timer = timer_once(UP_GUARD_MS, () => {
 				guard_timer = null;
 				entry.pending_up = filter(entry.pending_up, (p) => p != guarded);
 				guarded({ error: 'timeout', modem_state: modem.state });
@@ -175,7 +176,7 @@ export function install(self, o)
 			// the backoff they were meant to space out collapses. Reachable
 			// whenever something reaches retry_activate while a retry is
 			// already scheduled: the modem-ready and adoption paths call it
-			// directly (daemon.uc:1456,:1462), and the sim_refresh handler gets
+			// directly (daemon.uc:1457,:1462), and the sim_refresh handler gets
 			// there through enter_reconnecting.
 			if (entry.retry_timer) {
 				entry.retry_timer.cancel();
@@ -185,7 +186,7 @@ export function install(self, o)
 			entry.retry_n = (entry.retry_n ?? 0) + 1;
 			let delay = min(entry.retry_n * (timing?.backoff_min ?? 2000),
 			                timing?.backoff_max ?? 30000);
-			entry.retry_timer = uloop.timer(delay, () => {
+			entry.retry_timer = timer_once(delay, () => {
 				entry.retry_timer = null;
 				retry_activate(name);
 			});
@@ -268,14 +269,14 @@ export function install(self, o)
 			// first cancels it (clear_reconnect on the 'up' event).
 			if (entry.hold_timer)
 				entry.hold_timer.cancel();
-			entry.hold_timer = uloop.timer(left * 1000 + 1000 + hold_max_ms, () => {
+			entry.hold_timer = timer_once(left * 1000 + 1000 + hold_max_ms, () => {
 				entry.hold_timer = null;
 				give_up(name, 'reconnect hold expired');
 			});
 
 			let thr = entry.throttle;
 
-			entry.retry_timer = uloop.timer(left * 1000 + 1000, () => {
+			entry.retry_timer = timer_once(left * 1000 + 1000, () => {
 				entry.retry_timer = null;
 
 				if (entry.throttle === thr)
@@ -340,7 +341,7 @@ export function install(self, o)
 		if (!entry?.ctx || !entry.wanted || entry.hold_timer)
 			return;   // not wanted, or already reconnecting
 
-		entry.hold_timer = uloop.timer(hold_max_ms, () => {
+		entry.hold_timer = timer_once(hold_max_ms, () => {
 			entry.hold_timer = null;
 
 			if (entry.ctx?.state != 'CONNECTED')

@@ -27,6 +27,7 @@
 'use strict';
 
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 
 const PROTO_ERROR_LIMIT = 25;
 // s the first failed attempt of an outage must lie back before a modem that has
@@ -845,7 +846,7 @@ export function create(opts)
 			reason, (opts.reboot_delay ?? REBOOT_DELAY_MS) / 1000));
 
 		// deferred so logs get flushed and ubus consumers see the state
-		uloop.timer(opts.reboot_delay ?? REBOOT_DELAY_MS, () => {
+		timer_once(opts.reboot_delay ?? REBOOT_DELAY_MS, () => {
 			if (fx?.run)
 				fx.run([ 'reboot' ]);
 		});

@@ -26,6 +26,7 @@
 'use strict';
 
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 import * as mbim from 'wwand.codec.mbim';
 import * as struct from 'struct';
 
@@ -101,7 +102,7 @@ export function create(hub, hooks)
 		let key = sprintf('%d', txn);
 		let p = { cb: cb };
 
-		p.timer = uloop.timer(0, () => {
+		p.timer = timer_once(0, () => {
 			delete self.pending[key];
 
 			if (cb)
@@ -130,7 +131,7 @@ export function create(hub, hooks)
 
 		let p = { cb: cb };
 
-		p.timer = uloop.timer(timeout ?? DEFAULT_TIMEOUT, () => {
+		p.timer = timer_once(timeout ?? DEFAULT_TIMEOUT, () => {
 			delete self.pending[sprintf('%d', txn)];
 
 			// and any half-collected fragment set for this transaction: its

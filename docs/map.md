@@ -106,6 +106,7 @@ row. That is the whole maintenance rule.
 | Which GPIOs and LEDs does this board have? | `board.uc` `load_profile`: a board file `<model id>.json` in `BOARD_DIRS` (`/etc/wwand/boards.d` wins over `/usr/share/wwand/boards.d`), else the built-in profile table; `status` `board.profile_source` says which. |
 | Who starts or restarts wwand after a package upgrade, and why not right away? | `files/wwand-upgrade-restart` (called from every wwand package's post-install): one restart after the package manager is done. A wwand stopped before the upgrade is started there too (`--start`), because `files/wwand.init` `start_service` hands it the start that OpenWrt's default_postinst issues in the middle of the transaction (ddimension/wwand#114). |
 | Why did procd SIGKILL the daemon right after a start ("not stopped on SIGTERM")? | uloop's own handler loses a SIGTERM that arrives before `uloop.run()`; `main.uc run_daemon` therefore takes SIGTERM/SIGINT through `uloop.signal` (ddimension/wwand#114). A later one is the plugins' wind-down (up to 8 s) or a blocked send (gotchas.md, QRTR). |
+| Why does the daemon's memory grow on a 25.12 box and not on a snapshot one? | One-shot timers on ucode 2026.07.09 stay allocated after they fire: every one goes through `timer.uc once`, which cancels it. The rearmed exceptions carry `// rearmed:` (`context_mbim.uc`, `context_ncm.uc`, `context_monitor_qmi.uc`, `esim_bridge.uc`); docs/gotchas.md, ddimension/wwand#111. |
 
 ## SIM, slots and eSIM
 

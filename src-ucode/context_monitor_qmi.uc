@@ -16,6 +16,7 @@
 'use strict';
 
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 import * as tlv from 'wwand.codec.tlv';
 import * as qmi_backend from 'wwand.qmi_backend';
 import * as context_common from 'wwand.context_common';
@@ -74,7 +75,7 @@ export function install(self, o)
 		rx_watch.reset();
 		stats_src = null;
 		self.connected_since = context_common.mono();
-		stats_timer = uloop.timer(0, sample_stats);
+		stats_timer = uloop.timer(0, sample_stats);   // rearmed: sample_stats set()s it
 	};
 
 	stop_stats = () => {
@@ -292,7 +293,7 @@ export function install(self, o)
 			return;
 
 		refreshing = true;
-		refresh_cooldown = uloop.timer(REFRESH_MIN_MS, () => { refresh_cooldown = null; });
+		refresh_cooldown = timer_once(REFRESH_MIN_MS, () => { refresh_cooldown = null; });
 
 		let idx = 0, changed = false, step;
 
@@ -363,7 +364,7 @@ export function install(self, o)
 		if (settings_poll_ms <= 0 || self.state != 'CONNECTED')
 			return;
 
-		settings_timer = uloop.timer(settings_poll_ms, () => {
+		settings_timer = timer_once(settings_poll_ms, () => {
 			settings_timer = null;
 
 			if (self.state != 'CONNECTED')

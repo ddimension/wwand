@@ -971,7 +971,7 @@ export function create(opts)
 						// which asks the client, not the handle.
 						//
 						// The error still ticks the proto-error counter on its way
-						// here (client.uc:227 — no `no_recovery` on the dial, and
+						// here (client.uc:228 — no `no_recovery` on the dial, and
 						// there must not be: a dial that genuinely fails has to
 						// climb). That is deliberate and harmless: the very next
 						// successful request zeroes it (recovery.uc:718-719), and
@@ -1330,7 +1330,7 @@ export function create(opts)
 							// 'ipv6'` context whose settings read failed
 							// reached CONNECTED with no families, no settings
 							// and a monitor that never re-arms
-							// (its settings refresh returns at context_monitor_qmi.uc:291-292 on an
+							// (its settings refresh returns at context_monitor_qmi.uc:292-293 on an
 							// empty family set), and sat there until
 							// an operator ifdown.
 							if ((family == 4 && !clat_v4()) || (family == 6 && clat_v4()) ||

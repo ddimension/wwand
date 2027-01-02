@@ -6,6 +6,7 @@
 'use strict';
 
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 import * as atcmd from 'wwand.atcmd';
 import * as cell_lock from 'wwand.cell_lock';
 import * as protoswitch from 'wwand.protocol_switch';
@@ -1073,7 +1074,7 @@ export function scaffolding(self, o)
 			let s = +(self.config?.reset_fallback ?? 0);
 			let wait = (s > 0) ? s * 1000 : (self.timing?.reset_fallback_ms ?? 30000);
 
-			self._zero_rx_fallback = uloop.timer(wait, () => {
+			self._zero_rx_fallback = timer_once(wait, () => {
 				self._zero_rx_fallback = null;
 				self._zero_rx_resetting = false;
 
@@ -1371,7 +1372,7 @@ export function make_fail(self, o)
 			                  o.timing.backoff_max);
 
 			self.set_state('ABSENT', { retry_in: backoff });
-			o.set_retry_timer(uloop.timer(backoff, () => self.start()));
+			o.set_retry_timer(timer_once(backoff, () => self.start()));
 		});
 	};
 };
@@ -1403,7 +1404,7 @@ export function watch_driver(o)
 
 	finish = () => {
 		if (active && o.alive())
-			fast_timer = uloop.timer(min_interval, tick);
+			fast_timer = timer_once(min_interval, tick);
 		else
 			running = false;
 	};
@@ -1427,7 +1428,7 @@ export function watch_driver(o)
 			if (decay_timer)
 				decay_timer.cancel();
 
-			decay_timer = uloop.timer(decay, () => {
+			decay_timer = timer_once(decay, () => {
 				active = false;
 				decay_timer = null;
 			});
@@ -1718,7 +1719,7 @@ export function at_reset(self, at_opts, log, why, cb)
 			guard?.cancel();
 			cb(v);
 		};
-		guard = uloop.timer(10000, () => once(false));
+		guard = timer_once(10000, () => once(false));
 
 		log('warn', sprintf('modem reset over AT (AT+CFUN=1,1) — %s', why));
 		self.at.send('AT+CFUN=1,1', (err) => once(!err || err.error == 'timeout'), { timeout: 8000 });
@@ -2923,10 +2924,10 @@ open_at_tty = function(self, o, fxi, log, ch, tried)
 
 			tick = () => {
 				self.at.drain();
-				o.set_drain_timer(uloop.timer(interval, tick));
+				o.set_drain_timer(timer_once(interval, tick));
 			};
 
-			o.set_drain_timer(uloop.timer(interval, tick));
+			o.set_drain_timer(timer_once(interval, tick));
 			log('notice', 'M9200B detected, enabling serial drain');
 		}
 
@@ -3013,13 +3014,13 @@ export function at_late_retry(self, o)
 			}
 
 			if (i < length(waits))
-				uloop.timer(waits[i++] * 1000, again);
+				timer_once(waits[i++] * 1000, again);
 			else
 				log('warn', sprintf('AT port %s never answered — no AT side channel until the modem is reset', port ?? '?'));
 		} });
 	};
 
-	uloop.timer(waits[i++] * 1000, again);
+	timer_once(waits[i++] * 1000, again);
 };
 
 // A decoded QMI signal reply carries the TLVs as they sit on the wire, and ONE

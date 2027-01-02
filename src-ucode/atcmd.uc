@@ -19,6 +19,7 @@
 'use strict';
 
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 import * as parse from 'wwand.atcmd_parse';
 
 // the port table (225 devices) is the largest single module — loaded lazily
@@ -720,7 +721,7 @@ export function open_transport(path, baud, log)
 
 		uhandle = null;
 
-		uloop.timer(0, () => {
+		timer_once(0, () => {
 			if (uh)
 				uh.delete();
 
@@ -1212,7 +1213,7 @@ export function create(transport, opts)
 		// RG650E answered NO CARRIER at once, 2026-11-13).
 		cur.dial = match(cur.cmd ?? '', /^AT[DAO]/i) != null;
 
-		cur.timer = uloop.timer(cur.timeout, () => {
+		cur.timer = timer_once(cur.timeout, () => {
 			log('warn', sprintf('timeout waiting for reply to %s', redact(cur.cmd)));
 			finish({ error: 'timeout' }, cur.lines);
 		});
@@ -1362,7 +1363,7 @@ export function create(transport, opts)
 		// async like every other completion, so callers cannot be re-entered
 		// from inside their own send() call
 		if (cb)
-			uloop.timer(0, () => cb({ error: 'invalid_command' }, []));
+			timer_once(0, () => cb({ error: 'invalid_command' }, []));
 	};
 
 	self.send = function(cmd, cb, o) {

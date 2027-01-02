@@ -16,6 +16,7 @@
 'use strict';
 
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 import * as transport_mod from 'wwand.transport';
 import * as mbim_client from 'wwand.mbim_client';
 import * as modem_common from 'wwand.modem_common';
@@ -289,7 +290,7 @@ export function create(opts)
 			log('warn', 'recovery: cycling radio state');
 			self.mbim.command(bc, 'RADIO_STATE', 'set',
 				{ radio_state: bc.RADIO_STATE_OFF }, () => {
-					settle_timer = uloop.timer(self.timing.settle, () => {
+					settle_timer = timer_once(self.timing.settle, () => {
 						// a parked radio stays off: a cycle ending online
 						// un-parks it behind the park's back (modem.uc
 						// online_unless_parked)
@@ -299,7 +300,7 @@ export function create(opts)
 						self.mbim.command(bc, 'RADIO_STATE', 'set',
 							{ radio_state: bc.RADIO_STATE_ON }, (e2, d2) => {
 								note_radio(d2);
-								settle_timer = uloop.timer(self.timing.settle, done);
+								settle_timer = timer_once(self.timing.settle, done);
 							});
 					});
 				});
@@ -835,7 +836,7 @@ export function create(opts)
 
 				// a different eUICC may be present after the switch
 				backend.reset(self, '_esim_be', '_apdu_be');
-				settle_timer = uloop.timer(self.timing.sim_settle ?? 5000, step_sim);
+				settle_timer = timer_once(self.timing.sim_settle ?? 5000, step_sim);
 			});
 		});
 	};
@@ -915,7 +916,7 @@ export function create(opts)
 			if ((tries ?? 0) >= SIM_POLL_TRIES)
 				return fail('sim_ready', { error: 'sim_not_initialized' });
 
-			sim_poll_timer = uloop.timer(self.timing.card_poll ?? SIM_POLL_MS, () => {
+			sim_poll_timer = timer_once(self.timing.card_poll ?? SIM_POLL_MS, () => {
 				sim_poll_timer = null;
 
 				if (self._gen != gen || !self.mbim)
@@ -1041,7 +1042,7 @@ export function create(opts)
 						if (!qerr && qdata.pin_state == bc.PIN_STATE_UNLOCKED) {
 							// the verify reply got lost/garbled but took effect
 							log('notice', 'sim: pin accepted (verify reply lost)');
-							settle_timer = uloop.timer(self.timing.settle, step_attach_profile);
+							settle_timer = timer_once(self.timing.settle, step_attach_profile);
 							return;
 						}
 
@@ -1063,7 +1064,7 @@ export function create(opts)
 				log('notice', 'sim: pin accepted');
 				self.pin1 = { state: 2, retries: vdata?.remaining_attempts ?? data.remaining_attempts,
 				              enabled: true };
-				settle_timer = uloop.timer(self.timing.settle, step_attach_profile);
+				settle_timer = timer_once(self.timing.settle, step_attach_profile);
 			});
 		});
 	};
@@ -1837,11 +1838,11 @@ export function create(opts)
 				log('notice', 'attach profile changed, cycling radio to re-attach');
 				self.mbim.command(bc, 'RADIO_STATE', 'set',
 					{ radio_state: bc.RADIO_STATE_OFF }, () => {
-					settle_timer = uloop.timer(self.timing.settle, () => {
+					settle_timer = timer_once(self.timing.settle, () => {
 						self.mbim.command(bc, 'RADIO_STATE', 'set',
 							{ radio_state: bc.RADIO_STATE_ON }, (e2, d2) => {
 							note_radio(d2);
-							settle_timer = uloop.timer(self.timing.settle, next);
+							settle_timer = timer_once(self.timing.settle, next);
 						});
 					});
 				});
@@ -1897,7 +1898,7 @@ export function create(opts)
 		let not_released = (v) => hw
 			? stays('radio disabled (FCC lock not released)', sprintf('hardware radio switch is off — %s FCC unlock did not release it', v))
 			: stays('radio stays off (FCC lock not released)', sprintf('the radio refuses to switch on — %s FCC unlock did not release it', v));
-		let retry = () => settle_timer = uloop.timer(self.timing.settle, step_register);
+		let retry = () => settle_timer = timer_once(self.timing.settle, step_register);
 
 		if (self._fcc_tried || !vendor) {
 			if (hw)
@@ -2008,7 +2009,7 @@ export function create(opts)
 					}
 
 					log('warn', sprintf('waking the parked radio failed (%J) — trying again', err));
-					settle_timer = uloop.timer(self.timing.settle, step_register);
+					settle_timer = timer_once(self.timing.settle, step_register);
 					return;
 				}
 
@@ -2110,7 +2111,7 @@ export function create(opts)
 
 				// the answer to OUR OWN switch is the authoritative reading
 				note_radio(sdata);
-				settle_timer = uloop.timer(self.timing.settle,
+				settle_timer = timer_once(self.timing.settle,
 					() => decide(serr ? null : sdata,
 						serr != null || sdata?.sw_radio_state == bc.RADIO_STATE_OFF));
 			});
@@ -2148,7 +2149,7 @@ export function create(opts)
 				// (radio cycles, resets that end online) over a modem doing
 				// as told. The timer re-arms, so a woken modem still times out.
 				if (self.lowpower_parked || self._plugin_held) {
-					reg_timer = uloop.timer(self.timing.reg_timeout, reg_timeout);
+					reg_timer = timer_once(self.timing.reg_timeout, reg_timeout);
 					return;
 				}
 
@@ -2188,7 +2189,7 @@ export function create(opts)
 				});
 			};
 
-			reg_timer = uloop.timer(self.timing.reg_timeout, reg_timeout);
+			reg_timer = timer_once(self.timing.reg_timeout, reg_timeout);
 
 			self.mbim.command(bc, 'REGISTER_STATE', 'query', {}, (err, data) => {
 				if (!err)
@@ -2649,11 +2650,11 @@ export function create(opts)
 						return;
 				}
 
-				card_timer = uloop.timer(self.timing.card_wait ?? 10000, tick);
+				card_timer = timer_once(self.timing.card_wait ?? 10000, tick);
 			}, { no_recovery: true });
 		};
 
-		card_timer = uloop.timer(self.timing.card_wait ?? 10000, tick);
+		card_timer = timer_once(self.timing.card_wait ?? 10000, tick);
 	};
 
 	self.retry_sim = function() {
@@ -2790,7 +2791,7 @@ export function create(opts)
 	// GIVE THE CID BACK. Every passthrough client is allocated out of the
 	// MODEM's client table, and a destroyed-but-not-released one stays in it
 	// until the modem's stack resets — the same finite resource modem.uc's
-	// teardown release burst exists to protect (modem.uc:403,:2138). The
+	// teardown release burst exists to protect (modem.uc:404,:2138). The
 	// session-long clients (pt.nas/dsd, uim, wms) are allocated once and go
 	// with the session; these two allocate PER CALL, so a scripted reattach
 	// loop walked the table down on its own. An E182E-class stack has room for
@@ -3147,7 +3148,7 @@ export function create(opts)
 					if (gone())
 						return cb({ error: 'cancelled' });
 
-					settle_timer = uloop.timer(self.timing.settle, () => {
+					settle_timer = timer_once(self.timing.settle, () => {
 						if (gone() || !self.mbim)
 							return cb({ error: 'cancelled' });
 
@@ -3196,7 +3197,7 @@ export function create(opts)
 					if (gone())
 						return done({ error: 'cancelled' });
 
-					settle_timer = uloop.timer(self.timing.settle, () => {
+					settle_timer = timer_once(self.timing.settle, () => {
 						if (gone())
 							return done({ error: 'cancelled' });
 

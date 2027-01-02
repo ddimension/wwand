@@ -178,7 +178,7 @@ export function create(opts)
 		stats_src = null;
 		rx_watch.reset();
 		self.connected_since = context_common.mono();
-		stats_timer = uloop.timer(0, sample_stats);   // first sample immediately
+		stats_timer = uloop.timer(0, sample_stats);   // rearmed: sample_stats set()s it; first sample immediately
 	};
 
 	stop_stats = () => {

@@ -7,6 +7,7 @@
 'use strict';
 
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 import * as apndb from 'wwand.apndb';
 import * as modem_quirks from 'wwand.modem_quirks';
 import * as discovery from 'wwand.discovery';
@@ -33,7 +34,7 @@ import * as tlvmod from 'wwand.codec.tlv';
 import * as logmod from 'wwand.log';
 
 // The agreed MS extension version as text. Both halves of the u16, the way
-// mbim_client's own open-time log line writes it (mbim_client.uc:293-295) —
+// mbim_client's own open-time log line writes it (mbim_client.uc:294-296) —
 // only x.0 generations are defined today, but reading the number the way its
 // owner does is cheaper than being right about that forever.
 function mbimex_text(v)
@@ -556,7 +557,7 @@ export function create(opts)
 			// the retry chain may be parked on the query: start it now,
 			// deferred so a backend answering synchronously cannot re-enter
 			// the context error handler from here
-			uloop.timer(0, () => {
+			timer_once(0, () => {
 				if (self.contexts[name] === entry && entry.wanted)
 					retry_activate(name);
 			});
@@ -1105,7 +1106,7 @@ export function create(opts)
 		};
 
 		if (ms > 0)
-			entry._confirm_timer = uloop.timer(ms, again);
+			entry._confirm_timer = timer_once(ms, again);
 		else
 			again();
 	};
@@ -1291,7 +1292,7 @@ export function create(opts)
 					// rest waits for the next `registered`, which is the modem
 					// on the new operator. Bounded: a modem that announces
 					// none within 60 s gets its contexts anyway.
-					modem._cfg_plmn_wait = uloop.timer(60000, () => {
+					modem._cfg_plmn_wait = timer_once(60000, () => {
 						modem._cfg_plmn_wait = null;
 
 						if (self.modems[modem.id]?.modem === modem)
@@ -1835,7 +1836,7 @@ export function create(opts)
 	//     session that only down() will tear down.
 	//   - ACTIVATING is not "no session yet" either: MBIM sets `activated`
 	//     before it queries the IP configuration (context_mbim.uc:502-503), NCM
-	//     before it reads its own (context_ncm.uc:761), and QMI can have
+	//     before it reads its own (context_ncm.uc:762), and QMI can have
 	//     activated families while settings are still being fetched.
 	//
 	// Each backend's down() already knows exactly what it holds. Asking it is
@@ -1845,7 +1846,7 @@ export function create(opts)
 	//
 	// AND THE RECONNECT IS STARTED HERE, not inferred from the `down` event.
 	// context_ncm.down() returns WITHOUT emitting it when the activation has
-	// not set `activated` yet (context_ncm.uc:909-912) — so a mid-dial NCM
+	// not set `activated` yet (context_ncm.uc:910-913) — so a mid-dial NCM
 	// context would have gone IDLE with `wanted` still true and nothing
 	// scheduled, wedged by the very handler meant to restart it. enter_
 	// reconnecting returns on an armed hold timer, and every emitting backend
@@ -1869,8 +1870,8 @@ export function create(opts)
 	// whether anything started it.
 	//
 	// COMPARED HERE rather than trusted from the event. modem_mbim filters its
-	// own emit on a change (modem_mbim.uc:1095-1104) while the shared reapply
-	// tail emits on every re-read (modem_common.uc:905-911); one comparison, in
+	// own emit on a change (modem_mbim.uc:1096-1105) while the shared reapply
+	// tail emits on every re-read (modem_common.uc:906-912); one comparison, in
 	// the place that acts on it, cannot disagree with itself.
 	let modem_sim_refresh = (modem, data) => {
 		let entry = self.modems[modem.id];
@@ -2125,7 +2126,7 @@ export function create(opts)
 
 		if (!sw) {
 			sw = entry._sim_switch = { steps: 0 };
-			sw.timer = uloop.timer(SIM_SWITCH_TIMEOUT * 1000, () => {
+			sw.timer = timer_once(SIM_SWITCH_TIMEOUT * 1000, () => {
 				if (entry._sim_switch !== sw)
 					return;
 
@@ -2300,7 +2301,7 @@ export function create(opts)
 			    modem.config?.mcc && modem.config?.mnc && !modem._cfg_plmn_done) {
 				let wait_ms = self.timing?.cfg_plmn_unreg_ms ?? CFG_PLMN_UNREG_MS;
 
-				modem._cfg_plmn_unreg = uloop.timer(wait_ms, () => {
+				modem._cfg_plmn_unreg = timer_once(wait_ms, () => {
 					modem._cfg_plmn_unreg = null;
 
 					if (self.modems[modem.id]?.modem === modem && modem.state == 'REGISTERING' &&
@@ -2378,7 +2379,7 @@ export function create(opts)
 
 			modem._esim_refreshed = true;   // once per modem object lifetime
 
-			uloop.timer(3000, () => {
+			timer_once(3000, () => {
 				// no READY gate: on an empty eUICC the modem never reaches
 				// READY (registration cannot succeed) — the APDU window is
 				// independent of the registration state. Any failure clears
@@ -2896,7 +2897,7 @@ export function create(opts)
 						confirmed = false;
 
 						if (++tries <= LLA_WAIT_TRIES)
-							return uloop.timer(LLA_WAIT_MS, arm);
+							return timer_once(LLA_WAIT_MS, arm);
 
 						// the budget is spent: start anyway, which is what the
 						// warning says. STRAIGHT THROUGH, not via the
@@ -2919,7 +2920,7 @@ export function create(opts)
 					else if (!confirmed) {
 						confirmed = true;
 
-						return uloop.timer(LLA_WAIT_MS, arm);
+						return timer_once(LLA_WAIT_MS, arm);
 					}
 
 					entry._wan6_arming = false;
@@ -2933,7 +2934,7 @@ export function create(opts)
 				// in this same turn and is what disturbs the parent's
 				// link-local; arming inline meant the LLA check ran BEFORE the
 				// disturbance it exists to avoid.
-				uloop.timer(LLA_WAIT_MS, arm);
+				timer_once(LLA_WAIT_MS, arm);
 			}
 
 			// detect an address change vs the last applied settings. When the IP
@@ -3112,7 +3113,7 @@ export function create(opts)
 
 					m._reattaching = true;
 					cycling = true;
-					guard = uloop.timer(REATTACH_GUARD_MS, () => finish({ error: 'no answer from the radio cycle' }));
+					guard = timer_once(REATTACH_GUARD_MS, () => finish({ error: 'no answer from the radio cycle' }));
 					// through netsel_ops: any other PDN this modem carries is
 					// stopped before the radio goes off, not cut by the detach
 					self.reattach_released(m, (err) => finish(err));
@@ -3251,7 +3252,7 @@ export function create(opts)
 				if (entry.modeswitch_liveness)
 					entry.modeswitch_liveness.cancel();
 
-				entry.modeswitch_liveness = uloop.timer(modeswitch_liveness_ms, () => {
+				entry.modeswitch_liveness = timer_once(modeswitch_liveness_ms, () => {
 					entry.modeswitch_liveness = null;
 
 					if (!entry.modem) {
@@ -3368,7 +3369,7 @@ export function create(opts)
 			};
 
 		// TELL THE CONTEXTS FIRST, then stop the modem — the order _device_gone
-		// uses (modem_common.uc:950). Dropping `centry.ctx` below only releases
+		// uses (modem_common.uc:951). Dropping `centry.ctx` below only releases
 		// the daemon's HANDLE: the context object itself lives on with its
 		// monitor timers armed and its WDS clients alive, polling a hub that
 		// entry.modem.stop() has just closed. One orphan per removal, and its
@@ -3525,7 +3526,7 @@ export function create(opts)
 		if (pending <= 0)
 			finish();
 		else if (!finished)
-			timer = uloop.timer(RETIRE_MAX_MS, finish);
+			timer = timer_once(RETIRE_MAX_MS, finish);
 	};
 
 	// stable L3 names (non-mux datapath): rename the kernel netdev to the
@@ -4740,7 +4741,7 @@ export function create(opts)
 					return false;
 				}
 
-				uloop.timer(self.timing?.reboot_delay ?? 5000, () => run([ 'reboot' ]));
+				timer_once(self.timing?.reboot_delay ?? 5000, () => run([ 'reboot' ]));
 				return true;
 			};
 			self._reboot_router = reboot_router;
@@ -4881,7 +4882,7 @@ export function create(opts)
 					config: steering.config_of(m.config),
 					fx: steering.modem_fx(m, mlog, {
 						now: () => context_common.mono(),
-						timer: (ms, cb) => uloop.timer(ms, cb),
+						timer: (ms, cb) => timer_once(ms, cb),
 						registered: () => is_registered(m.reg),
 						stalled: () => (txs()?.stalled_s ?? 0) > 0,
 						busy: () => self.plugins_radio_busy?.(name) ??
@@ -5082,7 +5083,7 @@ export function create(opts)
 					deps.board.leds(led_state(first));
 				}
 
-				self._tick_timer = uloop.timer(10000, tick);
+				self._tick_timer = timer_once(10000, tick);
 			};
 			// a test seam: the tick is otherwise reachable only through a 10 s
 			// timer, and a decision reachable only through a timer is one the
@@ -5777,7 +5778,7 @@ export function create(opts)
 				// answers a different structure depending on this one number
 				// (codec/mbim_schema/ms_basic_connect_ext.uc, decode_base_
 				// stations_info). It was agreed once at open and written to a
-				// single log line (mbim_client.uc:293-295), which is nowhere
+				// single log line (mbim_client.uc:294-296), which is nowhere
 				// when you are comparing wwand's reading against mbimcli's an
 				// hour later — and mbimcli opens v1 unless it is given
 				// --device-open-ms-mbimex-v3, so the two talk about different
@@ -5789,7 +5790,7 @@ export function create(opts)
 				// three cases the client cannot tell apart anyway: not an MBIM
 				// modem, the handshake refused, and the handshake not answered
 				// yet — mbim_client keeps 0 for all of the latter
-				// (mbim_client.uc:318). `protocol` separates the first from
+				// (mbim_client.uc:319). `protocol` separates the first from
 				// the other two, and the open-time log line says which of
 				// those two it was. What null must NOT become is "1.0", which
 				// would claim an extension version the modem agreed to.

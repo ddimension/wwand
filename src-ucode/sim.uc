@@ -17,6 +17,7 @@
 'use strict';
 
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 import * as hexmod from 'wwand.codec.hex';
 import * as backend from 'wwand.backend';
 import * as uimmod from 'wwand.codec.schema.uim';
@@ -115,7 +116,7 @@ function cancelled(err)
 
 function poll_again(modem, gen, fn)
 {
-	uloop.timer(modem.timing?.card_poll ?? CARD_POLL_MS, () => {
+	timer_once(modem.timing?.card_poll ?? CARD_POLL_MS, () => {
 		if ((modem._gen ?? 0) != gen)
 			return;
 
@@ -133,8 +134,8 @@ function watch_card_ready(modem, uim, on_ready)
 {
 	// THE WAITER LIVES ON THE CLIENT, and carries an owner token. A single
 	// modem-wide slot let two unlocks steal from each other: init calls
-	// sim.unlock (modem_init_qmi.uc:754) while the eSIM path schedules its own
-	// (esim_bridge.uc:775), and nothing serialises them — the second overwrote
+	// sim.unlock (modem_init_qmi.uc:755) while the eSIM path schedules its own
+	// (esim_bridge.uc:776), and nothing serialises them — the second overwrote
 	// the first, and whichever finished first cleared the OTHER's waiter.
 	let mine = {};
 
@@ -319,7 +320,7 @@ function unlock_uim(modem, cb, tries)
 
 				retire = watch_card_ready(modem, uim, () => finish(true));
 
-				uloop.timer(settle, () => {
+				timer_once(settle, () => {
 					if (done)
 						return;
 
@@ -483,7 +484,7 @@ function unlock_dms(modem, cb, tries)
 				// init chain would carry on with a modem that is gone.
 				let dms_gen = modem._gen ?? 0;
 
-				uloop.timer(settle, () => {
+				timer_once(settle, () => {
 					if ((modem._gen ?? 0) != dms_gen || modem.dms != dms)
 						return cb({ error: 'cancelled' });
 
@@ -1489,7 +1490,7 @@ export function refresh_fallback(modem, opts)
 				log('warn', sprintf('sim: card power-cycle failed (%s) — re-reading it as it is',
 					perr.error ?? '?'));
 
-			uloop.timer(opts.apply_ms, () => {
+			timer_once(opts.apply_ms, () => {
 				if (opts.alive())
 					unlock(modem, () => opts.reapply());
 			});
@@ -1517,7 +1518,7 @@ export function refresh_fallback(modem, opts)
 			return;
 
 		fb = { why: why, started: started };
-		fb.timer = uloop.timer(opts.end_ms, fire);
+		fb.timer = timer_once(opts.end_ms, fire);
 	};
 
 	return { arm: arm, end: disarm, fire: fire, disarm: disarm };
@@ -2346,7 +2347,7 @@ function qmi_uim_apdu(modem, slot, channel, apdu_hex, cb)
 		modem._apdu_long[key] = {
 			total: lr.total_length ?? 0, parts: {}, cb: finish,
 			// the chunks are pushed, so nothing else would ever fail this
-			timer: uloop.timer(30000, () => {
+			timer: timer_once(30000, () => {
 				delete modem._apdu_long[key];
 				finish({ error: 'long_apdu_timeout',
 				         detail: sprintf('token %u incomplete', lr.token) }, null);

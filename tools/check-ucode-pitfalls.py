@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 r"""Fail on ucode constructs that parse, run, and silently do the wrong thing.
 
-Two so far.
+Three so far.
 
 1. AN ESCAPE CLASS INSIDE A BRACKET EXPRESSION, `[^=;\s]` or `[:\s]`. ucode
 regexes are POSIX ERE: it translates `\s`, `\d`, `\w` outside a bracket, but
@@ -29,6 +29,15 @@ is in docs/gotchas.md). Write it as two statements:
 
 Flagged here regardless of what the right operand is: whether it is a member
 expression is easy to misjudge, and two statements are never wrong.
+
+3. A ONE-SHOT `uloop.timer()` THAT IS NEVER CANCELLED. Before ucode 115d308a
+(2026-10-10) a timer that fired stayed allocated for good, with its callback
+closure and all it captured, unless the script cancelled it; ucode 2026.07.09,
+the openwrt-25.12 interpreter, lacks the fix and the daemon grew 1-3 MB a day
+there (evidence: ddimension/wwand#111). Use `once()` from `wwand.timer`, which
+cancels the timer as it fires. A timer that its own code rearms with set() is
+one reused object and does not leak: keep `uloop.timer()` there and say so on
+the same line with a `// rearmed:` comment. Only timer.uc itself is exempt.
 
 Usage: check-ucode-pitfalls.py [root]   (default: src-ucode)
 """
@@ -153,10 +162,26 @@ def bracket_escapes(src):
             yield n
 
 
+# `uloop.timer(`, spaces and line breaks allowed between the parts
+UL_TIMER = re.compile(r'\buloop\s*\.\s*timer\s*\(')
+
+
+def bare_timers(src):
+    """Line numbers of a `uloop.timer(` call in code whose first line carries
+    no `// rearmed:` comment. Matched on the masked file, so a call split over
+    lines counts and one inside a comment or string does not."""
+    lines = src.splitlines()
+    for m in UL_TIMER.finditer(mask_noncode(src)):
+        n = src.count('\n', 0, m.start()) + 1
+        if '// rearmed:' not in lines[n - 1]:
+            yield n
+
+
 def main():
     root = sys.argv[1] if len(sys.argv) > 1 else 'src-ucode'
     hits = []
     brackets = []
+    timers = []
     files = 0
 
     for dirpath, _, names in os.walk(root):
@@ -178,6 +203,10 @@ def main():
             for n in bracket_escapes(src):
                 brackets.append((path, n, lines[n - 1].strip()))
 
+            if name != 'timer.uc':
+                for n in bare_timers(src):
+                    timers.append((path, n, lines[n - 1].strip()))
+
     for path, n, text in hits:
         print(f'{path}:{n}: call of a parenthesized `??` — misplaces the stack when the left side is set; split it into two statements')
         print(f'    {text}')
@@ -186,9 +215,13 @@ def main():
         print(f'{path}:{n}: an escape class inside [...] is a literal letter in ucode (POSIX ERE); write [:space:] and the like')
         print(f'    {text}')
 
+    for path, n, text in timers:
+        print(f'{path}:{n}: a one-shot uloop.timer() leaks on ucode before 115d308a once it fired; use once() from wwand.timer, or mark a rearmed timer `// rearmed: <why>`')
+        print(f'    {text}')
+
     print(f'checked {files} .uc files under {root}: {len(hits)} called `(a ?? b)()` outside a return, '
-          f'{len(brackets)} escape classes inside a bracket')
-    return 1 if hits or brackets else 0
+          f'{len(brackets)} escape classes inside a bracket, {len(timers)} unmarked uloop.timer()')
+    return 1 if hits or brackets or timers else 0
 
 
 if __name__ == '__main__':

@@ -17,6 +17,7 @@
 'use strict';
 
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 import * as modem_common from 'wwand.modem_common';
 import * as context_common from 'wwand.context_common';
 import * as telemetry_ncm from 'wwand.telemetry_ncm';
@@ -355,14 +356,14 @@ export function create(opts)
 	// modem.uc online_unless_parked.
 	let cfun_cycle = (then) => {
 		self.at.send('AT+CFUN=0', () => {
-			settle_timer = uloop.timer(self.timing.settle, () => {
+			settle_timer = timer_once(self.timing.settle, () => {
 				if (self.lowpower_parked) {
-					settle_timer = uloop.timer(0, then);
+					settle_timer = timer_once(0, then);
 					return;
 				}
 
 				self.at.send('AT+CFUN=1', () => {
-					settle_timer = uloop.timer(self.timing.settle, then);
+					settle_timer = timer_once(self.timing.settle, then);
 				}, { timeout: 15000 });
 			});
 		}, { timeout: 15000 });
@@ -788,7 +789,7 @@ export function create(opts)
 				// would fire into a closed engine and dereference a null
 				// self.at. Tracked here, cancelled in teardown, and dropped if
 				// the run it belongs to has been superseded meanwhile.
-				ident_retry_timer = uloop.timer(self.timing.ident_retry, () => {
+				ident_retry_timer = timer_once(self.timing.ident_retry, () => {
 					ident_retry_timer = null;
 
 					if (self.at && self.at == ident_at)
@@ -851,14 +852,14 @@ export function create(opts)
 					if (!err && length(filter(res?.lines ?? [], (l) => trim(l) != '')) > 0)
 						return finish(true);
 
-					ready_timer = uloop.timer(self.timing.ready_poll, () => {
+					ready_timer = timer_once(self.timing.ready_poll, () => {
 						ready_timer = null;
 						poll();
 					});
 				}, { timeout: 2000 });
 			};
 
-			ready_deadline_timer = uloop.timer(self.timing.ready_timeout, () => {
+			ready_deadline_timer = timer_once(self.timing.ready_timeout, () => {
 				ready_deadline_timer = null;
 				finish(false);
 			});
@@ -1280,7 +1281,7 @@ export function create(opts)
 		// down and re-enumerates it, so `self.at` can be null by the time the
 		// call lands. Reading `.send` off it throws inside a uloop callback,
 		// which does not fail the call: it takes the daemon with it. Field-seen
-		// at modem_ncm.uc:1289, and only with `sim_slot` configured — that is
+		// at modem_ncm.uc:1290, and only with `sim_slot` configured — that is
 		// what makes step_simslot walk the second pass at all
 		// (ddimension/wwand#32).
 		if (!self.at)
@@ -1485,7 +1486,7 @@ export function create(opts)
 			// (self.at set / state != ABSENT), so a modem the hotplug already
 			// restarted is left untouched — the timer is armed AFTER stop(),
 			// whose teardown() would otherwise cancel it right away.
-			reenum_timer = uloop.timer(self.timing.reenum, () => {
+			reenum_timer = timer_once(self.timing.reenum, () => {
 				reenum_timer = null;
 
 				if (self.at || self.state != 'ABSENT')
@@ -1554,7 +1555,7 @@ export function create(opts)
 							return block('verify_failed');
 
 						log('notice', 'sim: pin accepted');
-						settle_timer = uloop.timer(self.timing.settle, step_attach);
+						settle_timer = timer_once(self.timing.settle, step_attach);
 					});
 				});
 			}
@@ -1656,7 +1657,7 @@ export function create(opts)
 		last_reg_stat = null;
 
 		if (reg_timer) reg_timer.cancel();
-		reg_timer = uloop.timer(self.timing.reg_timeout, () => {
+		reg_timer = timer_once(self.timing.reg_timeout, () => {
 			if (self.state == 'REGISTERING')
 				fail('registration_timeout', { reg: self.reg, detail: self.reg_detail });
 		});
@@ -1700,7 +1701,7 @@ export function create(opts)
 						if (reg_poll_timer)
 							reg_poll_timer.cancel();
 
-						reg_poll_timer = uloop.timer(self.timing.reg_poll, poll);
+						reg_poll_timer = timer_once(self.timing.reg_poll, poll);
 					}
 				};
 
@@ -2010,12 +2011,12 @@ export function create(opts)
 
 						log_telemetry();
 						emit_telemetry();
-						telemetry_timer = uloop.timer(interval, tick);
+						telemetry_timer = timer_once(interval, tick);
 					})))));
 			});
 		};
 
-		telemetry_timer = uloop.timer(min(interval, 5000), tick);
+		telemetry_timer = timer_once(min(interval, 5000), tick);
 	};
 
 	// --- lifecycle ---------------------------------------------------------

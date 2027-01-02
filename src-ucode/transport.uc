@@ -21,6 +21,7 @@
 
 import * as qmit from 'wwand_io';
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 import * as qmux from 'wwand.codec.qmux';
 
 // tx congestion: frames queued past this depth report an error upstream
@@ -31,7 +32,7 @@ const TX_RETRY_MS = 5;
 // how many retries close() spends draining what is still queued. cdc-wdm takes
 // ONE message at a time, so a burst drains at roughly one frame per round trip:
 // the eleven clients modem.uc releases need eleven, and 20 x 5 ms bounds the
-// teardown at ~100 ms. The ordinary reconnect is 5 s away (modem_common.uc:700),
+// teardown at ~100 ms. The ordinary reconnect is 5 s away (modem_common.uc:701),
 // so nothing normally overlaps.
 //
 // RESIDUAL, named rather than hidden: a hotplug add for the same device inside
@@ -95,7 +96,7 @@ export function open(path, cbs)
 			if (w !== length(txq[0])) {
 				// congested (null / partial) — retry shortly (frames are
 				// message-oriented, a short write does not happen on cdc-wdm)
-				tx_timer = uloop.timer(TX_RETRY_MS, flush_txq);
+				tx_timer = timer_once(TX_RETRY_MS, flush_txq);
 				return;
 			}
 
@@ -123,7 +124,7 @@ export function open(path, cbs)
 		push(txq, frame);
 
 		if (!tx_timer)
-			tx_timer = uloop.timer(TX_RETRY_MS, flush_txq);
+			tx_timer = timer_once(TX_RETRY_MS, flush_txq);
 
 		return true;
 	};
@@ -208,14 +209,14 @@ export function open(path, cbs)
 			}
 
 			if (length(txq) && ++drain_tries < CLOSE_DRAIN_TRIES)
-				return uloop.timer(TX_RETRY_MS, drain);
+				return timer_once(TX_RETRY_MS, drain);
 
 			txq = [];
 
 			handle.close();
 		};
 
-		uloop.timer(0, drain);
+		timer_once(0, drain);
 	};
 
 	hub._dispatch = function(dec) {

@@ -16,6 +16,7 @@
 'use strict';
 
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 import * as hexmod from 'wwand.codec.hex';
 import * as pdcmod from 'wwand.codec.schema.pdc';
 
@@ -102,7 +103,7 @@ function ask(modem, name, args, cb)
 		cb: finish,
 		// nothing else can fail this: the answer is pushed, so a modem that
 		// simply never indicates would otherwise hang the caller for good
-		timer: uloop.timer(OP_TIMEOUT_MS, () => {
+		timer: timer_once(OP_TIMEOUT_MS, () => {
 			delete modem._pdc_waits[key];
 			finish({ error: 'pdc_timeout', op: name }, null);
 		}),

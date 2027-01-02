@@ -13,6 +13,7 @@
 'use strict';
 
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 import * as fs from 'fs';
 import * as transport_mod from 'wwand.transport';
 import * as qmi_over_qrtr from 'wwand.qmi_over_qrtr';
@@ -204,13 +205,13 @@ export function create(opts)
 	// AFTER the cancel pass. The new timer fires with self.dms already null
 	// (modem.uc:2093) and set_opmode dereferences it unguarded (qmi_backend.uc:68),
 	// which in ucode is a throw inside a uloop callback: the daemon dies and procd
-	// respawns it. The MBIM twin carries the same guard (modem_mbim.uc:764, step_sim), and
+	// respawns it. The MBIM twin carries the same guard (modem_mbim.uc:765, step_sim), and
 	// every QMI site that re-arms tm.settle needs it too.
 	//
 	// `gen` is captured where the OPERATION begins, not read here — by the time a
 	// callback arrives the generation has already moved.
 	// EACH WAIT OWNS ITS OWN TIMER AND ITS OWN DEBT. `tm.settle` is a shared
-	// one-shot slot, also written by the init chain (modem_init_qmi.uc:619,
+	// one-shot slot, also written by the init chain (modem_init_qmi.uc:620,
 	// :696, :994), so parking radio-bounce waits there let a second one
 	// overwrite the first: teardown then cancelled only the newest, the older
 	// timer survived unreachable, and whichever fired first cleared the other's
@@ -251,7 +252,7 @@ export function create(opts)
 		let rec = {};
 
 		rec.gone = gone;
-		rec.timer = uloop.timer(delay ?? self.timing.settle, () => {
+		rec.timer = timer_once(delay ?? self.timing.settle, () => {
 			settles = filter(settles, (x) => x != rec);
 
 			if (self._gen != gen || !self.dms)
@@ -648,7 +649,7 @@ export function create(opts)
 		let gen = self._gen;
 
 		tm.reset_watch?.cancel();
-		tm.reset_watch = uloop.timer(self.timing.init_reset ?? 30000, () => {
+		tm.reset_watch = timer_once(self.timing.init_reset ?? 30000, () => {
 			tm.reset_watch = null;
 
 			if (self._gen != gen || !self.dms)
@@ -664,7 +665,7 @@ export function create(opts)
 				let wait = self.timing.backoff_min ?? 1000;
 
 				self.set_state('ABSENT', { retry_in: wait });
-				tm.retry = uloop.timer(wait, () => self.start());
+				tm.retry = timer_once(wait, () => self.start());
 			}, { no_recovery: true });
 		});
 	};
@@ -1743,7 +1744,7 @@ export function create(opts)
 		if (self.state != 'READY' || !self.cells || tm.ca_ind)
 			return;
 
-		tm.ca_ind = uloop.timer(1000, () => {
+		tm.ca_ind = timer_once(1000, () => {
 			tm.ca_ind = null;
 
 			if (self.state == 'READY' && self.nas && self.cells)
@@ -2079,7 +2080,7 @@ export function create(opts)
 		// owns its own timer" above), and the teardown cancel pass covers
 		// every slot in `tm`, this one included.
 		if (+(self.config.delay ?? 0) > 0)
-			tm.delay = uloop.timer(+self.config.delay * 1000, begin);
+			tm.delay = timer_once(+self.config.delay * 1000, begin);
 		else
 			begin();
 	};

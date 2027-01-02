@@ -7,6 +7,7 @@
 'use strict';
 
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 
 // Backstop watchdog for a deferred reply. All deferred methods route through a
 // daemon op whose own client/AT timeouts guarantee a callback — but a dropped
@@ -25,7 +26,7 @@ export function defer(req, run, watchdog_ms)
 {
 	let settled = false;
 
-	let timer = uloop.timer(watchdog_ms ?? REPLY_WATCHDOG_MS, () => {
+	let timer = timer_once(watchdog_ms ?? REPLY_WATCHDOG_MS, () => {
 		if (settled)
 			return;
 

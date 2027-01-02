@@ -22,6 +22,7 @@
 
 import * as fs from 'fs';
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 import * as sim from 'wwand.sim';
 
 const ESIM_LOGF = '/tmp/wwand/esim-download.log';
@@ -507,7 +508,7 @@ return {
 					}
 
 					if (n === null || n === 0)   // would block: retry shortly
-						return (wtimer = uloop.timer(20, pump));
+						return (wtimer = timer_once(20, pump));
 
 					wq = substr(wq, n);
 				}
@@ -681,7 +682,7 @@ return {
 					finish();
 			}, uloop.ULOOP_READ);
 
-			idle = uloop.timer(idle_ms, () => {
+			idle = uloop.timer(idle_ms, () => {   // rearmed: any output set()s it
 				idle = null;
 				logline(sprintf('timeout: no output from %s for %d s - aborting',
 					op, idle_ms / 1000));
@@ -805,7 +806,7 @@ return {
 				// per-SIM reapply — identity, wwand_sim override re-match and
 				// attach profile (modem.reapply_sim; QMI/MBIM). Fallback for
 				// modems without it: at least refresh the cached identity.
-				uloop.timer(2000, () => sim.unlock(entry.modem, () => {
+				timer_once(2000, () => sim.unlock(entry.modem, () => {
 					if (entry.modem.reapply_sim)
 						return entry.modem.reapply_sim();
 

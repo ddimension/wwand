@@ -7,6 +7,7 @@
 'use strict';
 
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 import * as fs from 'fs';
 import * as carrier from 'wwand.carrier_config';
 import * as disc from 'wwand.discovery';
@@ -107,7 +108,7 @@ export function install(self, o)
 		unbound: () => disc.pci_unbound_modems(),
 		bound: (bdf) => fs.readlink(sprintf('/sys/bus/pci/devices/%s/driver', bdf)) != null,
 		write: (p, v) => fs.writefile(p, v) != null,
-		timer: (ms, fn) => uloop.timer(ms, fn),
+		timer: (ms, fn) => timer_once(ms, fn),
 		now: () => time(),
 		// one 32-bit register in BAR0's first page (wwand_io pci_bar0_u32):
 		// read, or written and read back; null when it cannot be accessed

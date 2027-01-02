@@ -52,6 +52,7 @@
 
 import * as struct from 'struct';
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 import * as qmit from 'wwand_io';
 import * as qmux from 'wwand.codec.qmux';
 import * as tlv from 'wwand.codec.tlv';
@@ -214,7 +215,7 @@ export function create(opts)
 	let ctl_reply = (txn, msg_id, err, extra_tlvs) => {
 		let frame = qmux.encode(CTL, 0, txn, msg_id, result_tlv(err) + (extra_tlvs ?? ''), 'response');
 
-		uloop.timer(0, () => { if (!self.closed) deliver(frame); });
+		timer_once(0, () => { if (!self.closed) deliver(frame); });
 	};
 
 	// the lowest cid of this service with no socket behind it, or null

@@ -309,6 +309,11 @@ be decided by load order; `_wwand_apply_settings` builds the netifd update).
   `gc('start')`: under ucode 2026.12.13 it crashed the daemon within seconds
   to minutes. `main.uc run_daemon` calls `gc()` from a 60 s timer, `wwandctl
   collectd` once per round (docs/gotchas.md, evidence: ddimension/wwand#111).
+- **A one-shot `uloop.timer()` leaks on ucode 2026.07.09** (the 25.12
+  interpreter): before ucode 115d308a a timer that fired stays allocated with
+  its closure unless it is cancelled. Use `once()` from `wwand.timer`; a timer
+  rearmed with `set()` keeps `uloop.timer()` with a `// rearmed:` comment.
+  `tools/check-ucode-pitfalls.py` enforces it (evidence: ddimension/wwand#111).
 - **Module-level `export function f() {…}` MUST end with `};`** — the OpenWrt
   ucode parser errors ("Expecting ';'" at the next export) without it; the
   newer host-built ucode is lenient, so `run_tests.sh` does NOT catch this.

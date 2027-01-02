@@ -19,6 +19,7 @@
 'use strict';
 
 import * as uloop from 'uloop';
+import { once as timer_once } from 'wwand.timer';
 import * as tlv from 'wwand.codec.tlv';
 import * as qmux from 'wwand.codec.qmux';
 
@@ -172,7 +173,7 @@ export function create(hub, schema, cid, hooks)
 
 		let p = { name: name, msg: msg, cb: cb, no_recovery: no_rec };
 
-		p.timer = uloop.timer(opts?.timeout ?? DEFAULT_TIMEOUT, () => {
+		p.timer = timer_once(opts?.timeout ?? DEFAULT_TIMEOUT, () => {
 			delete self.pending[sprintf('%d', txn)];
 
 			if (hooks?.on_error && !no_rec)
